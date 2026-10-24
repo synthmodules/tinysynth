@@ -50,6 +50,7 @@ void        unit_pitch_bend(uint16_t bend);
 void        unit_channel_pressure(uint8_t pressure);
 void        unit_aftertouch(uint8_t note, uint8_t pressure);
 void        unit_set_tempo(uint32_t tempo);
+void        unit_tempo_4ppqn_tick(uint32_t counter);
 
 #define SAMPLERATE 48000u
 #define LONG_FRAMES (TS_MAX_FRAMES + 44u)
@@ -395,6 +396,7 @@ int main(void) {
     unit_channel_pressure(64);
     unit_aftertouch(60, 64);
     unit_set_tempo((uint32_t)(120u << 16));
+    unit_tempo_4ppqn_tick(0);
     unit_all_note_off();
     for (b = 1; b < BLOCKS; b++) unit_render(0, g_w[b], TS_MAX_FRAMES);
 

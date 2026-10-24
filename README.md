@@ -440,12 +440,17 @@ The header is 408 bytes generated from `config.h`: target `0x0504` (platform 5,
 oscillator module 4), API 2.0.0, the module's name and its parameters.  A
 package is a stripped, dynamically linked shared object with no `DT_NEEDED` and
 no undefined dynamic symbols; `logue/build-nts1mk2.sh` reports the ELF type,
-the header size, those two checks and the section sizes.  `tiny` is 8,852 bytes
-(4,680 of code); the hvcc modules are `pdwave` at 36,200 (16,844 code, 12,952
-`bss` — mostly the generated context and arena) and `pdnote` at 42,128 (19,716
-code).  LTO is deliberately not enabled: the SDK's own Makefile notes that it
-breaks the PLT code a shared unit needs.  `-ffunction-sections`,
-`-fdata-sections` and `--gc-sections` drop what a patch never reaches instead.
+the header size, those two checks and the section sizes.  Everything except the
+eighteen entry points and `unit_header` is compiled hidden, which keeps the
+generated C++ tree's names out of the dynamic symbol table; the one exception
+is the SDK's `_unit_base.c`, whose weak fallbacks must stay default or the
+linker's visibility merge would hide the wrapper's strong definitions too.
+`tiny` is 8,744 bytes (4,680 of code); the hvcc modules are `pdwave` at 18,336
+(13,590 code, 12,948 `bss` — mostly the generated context and arena) and
+`pdnote` at 21,424 (16,704 code), both under 32 KB.  LTO is deliberately not
+enabled: the SDK's own Makefile notes that it breaks the PLT code a shared unit
+needs.  `-ffunction-sections`, `-fdata-sections` and `--gc-sections` drop what
+a patch never reaches instead.
 
 `make nts1mk2test` builds the wrapper natively and compares it with a module
 instance driven directly, the way `make v1test` does: the descriptor refusals,

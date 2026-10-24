@@ -279,3 +279,9 @@ TS_NTS1MK2_EXPORT void unit_aftertouch(uint8_t note, uint8_t pressure) {
 TS_NTS1MK2_EXPORT void unit_set_tempo(uint32_t tempo) {
     if (s_ready && s_mod->set_tempo) s_mod->set_tempo(s_inst, tempo);
 }
+
+/* The 4PPQN clock is an SDK callback with no counterpart in ts_module_t; the
+ * unit answers it so the loader finds every entry point, and does nothing. */
+TS_NTS1MK2_EXPORT void unit_tempo_4ppqn_tick(uint32_t counter) {
+    (void)counter;
+}

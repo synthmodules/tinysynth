@@ -138,11 +138,13 @@ be discovered later:
   `wrap/microkorg2`, each compiled as a unit around one module, and the
   armhf `.synthmodule` also runs in `tshost_*`.  `NTS-1 mkII` (Cortex-M7) is
   wrapped as `wrap/nts1mk2` and built by the SDK's own `nts-1_mkii` Makefile in
-  its container (`make nts1mk2 MODULE=pdwave`): `pdwave` is 36,200 bytes
-  stripped with 16,844 of text, `pdnote` 42,128 and 19,716.  LTO is left off
-  there, because the SDK notes it breaks the PLT code a shared unit needs;
-  `--gc-sections` does the trimming instead.  NTS-3 is the remaining SDK 2.0
-  device and has its own target makefile; this tree has no wrapper for it.
+  its container (`make nts1mk2 MODULE=pdwave`): `pdwave` is 18,336 bytes
+  stripped with 13,590 of text, `pdnote` 21,424 and 16,704, both under 32 KB.
+  LTO is left off there, because the SDK notes it breaks the PLT code a shared
+  unit needs; `--gc-sections` does the trimming, and hiding everything but the
+  unit's entry points and header keeps the generated C++ names out of the
+  dynamic symbol table.  NTS-3 is the remaining SDK 2.0 device and has its own
+  target makefile; this tree has no wrapper for it.
 - **Cross toolchains.** The C++ context needs a C++ cross compiler:
   `arm-linux-gnueabihf-g++` and `aarch64-linux-gnu-g++`, named by
   `ARMHF_CXX` / `A64_CXX` if not on `PATH`.  A C-only cross toolchain cannot
