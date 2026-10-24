@@ -1,0 +1,559 @@
+/*
+ * style.css - TinySynth web host, in the styling of regine-wasm's Rehost.
+ */
+
+/* Rehost - RFX Style */
+:root {
+    --bg-primary: #0a0a0a;
+    --bg-secondary: #1a1a1a;
+    --bg-tertiary: #2a2a2a;
+    --accent: #800080;
+    --accent-dim: #800080;
+    --text-primary: #ffffff;
+    --text-secondary: #aaaaaa;
+    --border: #333333;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    min-height: 100vh;
+}
+
+/* Top Banner */
+.top-banner {
+    background: var(--accent);
+    padding: 0 20px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+.hamburger-button {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    font-size: 1.8em;
+    cursor: pointer;
+    padding: 5px 10px;
+    transition: opacity 0.2s;
+    line-height: 1;
+}
+
+.hamburger-button:hover {
+    opacity: 0.8;
+}
+
+/* Hamburger Menu */
+.menu-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 999;
+}
+
+.menu-overlay.active {
+    display: block;
+}
+
+.menu-panel {
+    position: fixed;
+    top: 0;
+    left: -300px;
+    width: 300px;
+    height: 100vh;
+    background: var(--bg-secondary);
+    box-shadow: 2px 0 10px rgba(0, 0, 0, 0.5);
+    z-index: 1000;
+    transition: left 0.3s ease;
+    padding: 20px;
+}
+
+.menu-panel.active {
+    left: 0;
+}
+
+.menu-close {
+    position: absolute;
+    top: 10px;
+    right: 15px;
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 2em;
+    cursor: pointer;
+    line-height: 1;
+    transition: color 0.2s;
+}
+
+.menu-close:hover {
+    color: var(--text-primary);
+}
+
+.menu-items {
+    margin-top: 60px;
+}
+
+.menu-item {
+    display: block;
+    width: 100%;
+    padding: 15px 20px;
+    margin-bottom: 10px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-size: 1em;
+    cursor: pointer;
+    text-align: left;
+    border-radius: 5px;
+    transition: background 0.2s;
+}
+
+.menu-item:hover {
+    background: #3a3a3a;
+}
+
+/* Modal */
+.modal-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.7);
+    z-index: 1001;
+}
+
+.modal-overlay.active {
+    display: block;
+}
+
+.modal {
+    display: none;
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 90%;
+    max-width: 500px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+    z-index: 1002;
+}
+
+.modal.active {
+    display: block;
+}
+
+.modal-header {
+    background: var(--accent);
+    padding: 15px 20px;
+    border-radius: 8px 8px 0 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.modal-header h2 {
+    margin: 0;
+    font-size: 1.3em;
+}
+
+.modal-close {
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    font-size: 2em;
+    cursor: pointer;
+    line-height: 1;
+    padding: 0;
+    margin: 0;
+    transition: opacity 0.2s;
+}
+
+.modal-close:hover {
+    opacity: 0.7;
+}
+
+.modal-body {
+    padding: 25px;
+    max-height: 70vh;
+    overflow-y: auto;
+}
+
+.modal-body h3 {
+    margin: 0 0 5px 0;
+    color: var(--accent);
+    font-size: 1.5em;
+}
+
+.modal-body h4 {
+    margin: 20px 0 10px 0;
+    color: var(--text-secondary);
+    font-size: 1.1em;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 5px;
+}
+
+.modal-body p {
+    margin: 10px 0;
+    line-height: 1.6;
+    color: var(--text-secondary);
+}
+
+.modal-body ul {
+    margin: 10px 0;
+    color: var(--text-secondary);
+}
+
+.modal-body ul li {
+    margin: 8px 0;
+}
+
+.modal-body code {
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 0.9em;
+}
+
+.banner-title {
+    font-size: 1.1em;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: var(--text-primary);
+}
+
+/* Container */
+.container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px;
+}
+
+/* Section */
+.section {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.section-title {
+    font-size: 1em;
+    font-weight: bold;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 15px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+/* Buttons */
+.btn-primary {
+    background: var(--accent);
+    color: white;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 4px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.btn-primary:hover {
+    background: var(--accent-dim);
+}
+
+.btn-secondary {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    padding: 10px 20px;
+    border-radius: 4px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-load {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    padding: 8px 16px;
+    border-radius: 3px;
+    font-size: 0.9em;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.btn-load:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+}
+
+.btn-bypass {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    padding: 6px 15px;
+    border-radius: 3px;
+    font-size: 0.85em;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-left: auto;
+}
+
+.btn-bypass:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.btn-bypass.active {
+    background: var(--accent);
+    color: white;
+    border-color: var(--accent);
+}
+
+/* MIDI Status */
+.midi-status {
+    padding: 8px 15px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text-secondary);
+    font-size: 0.9em;
+}
+
+/* Range Input */
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--bg-tertiary);
+    outline: none;
+    height: 6px;
+    border-radius: 3px;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    background: var(--accent);
+    cursor: pointer;
+    border-radius: 50%;
+}
+
+input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    background: var(--accent);
+    cursor: pointer;
+    border-radius: 50%;
+    border: none;
+}
+
+/* Unit Buttons */
+.unit-buttons {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.unit-btn {
+    flex: 1;
+    min-width: 100px;
+    padding: 15px 20px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 2px solid var(--border);
+    border-radius: 4px;
+    font-size: 1em;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.unit-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.unit-btn.active {
+    background: var(--accent);
+    color: white;
+    border-color: var(--accent);
+}
+
+/* Unit Panels */
+.unit-panel {
+    background: var(--bg-secondary);
+    border: 2px solid var(--accent);
+    border-radius: 4px;
+    margin-bottom: 15px;
+    overflow: hidden;
+}
+
+.panel-header {
+    background: var(--bg-tertiary);
+    padding: 15px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+}
+
+.panel-header h3 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 1.1em;
+}
+
+.panel-close {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 2em;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 10px;
+    transition: color 0.2s;
+}
+
+.panel-close:hover {
+    color: var(--accent);
+}
+
+.panel-body {
+    padding: 20px;
+}
+
+.load-section {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 15px;
+    padding-bottom: 15px;
+    border-bottom: 1px solid var(--border);
+}
+
+.params-section {
+    min-height: 100px;
+}
+
+/* Piano Keyboard */
+.piano-keyboard {
+    min-height: 100px;
+}
+
+.placeholder {
+    color: #555;
+    font-style: italic;
+    text-align: center;
+    padding: 10px;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .container {
+        padding: 10px;
+    }
+
+    .section {
+        padding: 15px;
+    }
+
+    .unit-btn {
+        min-width: 80px;
+        padding: 12px 15px;
+        font-size: 0.9em;
+    }
+}
+
+/* ------------------------------------------------------------------------
+ * This page's own additions
+ * ---------------------------------------------------------------------- */
+
+/* The module row's "load" button keeps the unit button's shape but is not a
+ * unit: it never becomes active. */
+.unit-btn.load-btn {
+    flex: 0 1 auto;
+    border-style: dashed;
+    color: var(--text-secondary);
+}
+
+.unit-btn.load-btn:hover {
+    border-style: solid;
+    color: var(--text-primary);
+}
+
+.load-status {
+    margin-top: 12px;
+    color: #666;
+    font-size: 0.85em;
+}
+
+.load-status.error {
+    color: var(--accent);
+}
+
+/* One knob per parameter, wrapping on a phone. */
+.knob-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+}
+
+.knob-cell {
+    text-align: center;
+    min-width: 90px;
+}
+
+/* The module's own word for a value ("Saw", "Square"), under the knob. */
+.knob-word {
+    margin-top: 4px;
+    color: var(--accent);
+    font-size: 0.8em;
+    min-height: 1.2em;
+}
+
+/* Let a dropped file anywhere on the page land in the module list. */
+body.drag-over .section.drop-target {
+    border-color: var(--accent);
+    background: #141414;
+}
+
+.drop-hint {
+    color: #666;
+    font-size: 0.85em;
+    text-align: center;
+    padding: 12px;
+    border: 1px dashed var(--border);
+    border-radius: 4px;
+    margin-top: 12px;
+}

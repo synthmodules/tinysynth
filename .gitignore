@@ -1,0 +1,22 @@
+build/
+*.synthmodule
+*.drmlgunit
+*.mk2unit
+# logue SDK v1 packages: one per device, from the same source.
+*.ntkdigunit
+*.prlgunit
+*.mnlgxdunit
+# NTS-1 mkII unit (logue SDK v2, Cortex-M7).
+*.nts1mkiiunit
+*.wav
+
+# hvcc output: generated from patch.pd by tools/hvcc-module.sh, never edited.
+modules/*/hv/
+
+# The logue SDK's own Makefile is copied into each unit directory by
+# logue/build-*.sh; it is the SDK's file, not this repository's.
+logue/tshost_*/Makefile
+.dep/
+
+# Pico host build directories.
+pico/build*/

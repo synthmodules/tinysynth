@@ -1,0 +1,22 @@
+/*
+ * new - placement new for a wasm32 module with no libc++.
+ *
+ * hvcc's generated constructor entry uses `new(ptr) Heavy_*`, and nothing else
+ * from <new>.  A throwing allocation operator would need libc++ anyway, so
+ * only the placement forms exist here.
+ *
+ * Kept in wrap/wasm, not wrap/hvcc, so native builds keep libstdc++'s header.
+ *
+ * MIT License.  Copyright (c) 2026 Gerard Braad.
+ */
+#ifndef TS_WASM_NEW_H
+#define TS_WASM_NEW_H
+
+#include <stddef.h>
+
+inline void *operator new(size_t, void *p) noexcept { return p; }
+inline void *operator new[](size_t, void *p) noexcept { return p; }
+inline void operator delete(void *, void *) noexcept { }
+inline void operator delete[](void *, void *) noexcept { }
+
+#endif /* TS_WASM_NEW_H */

@@ -1,0 +1,89 @@
+name: Build units
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "main"
+  pull_request: {}
+
+
+jobs:
+  build-units:
+    name: Build units (drumlogue)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+
+      - name: Install containers tools
+        uses: gbraad-actions/setup-container-tools@v1
+
+      # The build runs the SDK's own Makefile from the platform directory,
+      # mounted at /workspace, and the container image is the cross toolchain
+      # rather than the SDK.  The path below is the default build-drumlogue.sh
+      # uses, so the build needs no environment of its own.
+      - name: Check out the logue SDK
+        run: |
+          mkdir -p $HOME/Projects/logue
+          git clone --depth 1 https://github.com/korginc/logue-sdk.git $HOME/Projects/logue/logue-sdk
+
+      # Only on a runner: /workspace is that platform directory, and inside the
+      # image it is also the build user's HOME, where the SDK's own environment
+      # script keeps its session (${HOME}/.drumlogue.env_backup).  A fresh clone
+      # is mode 755 and the container's user is not the runner's uid - the image
+      # remaps onto the owner of /workspace, but under rootless podman the owner
+      # is the uid that invoked podman, which the container sees as uid 0, so
+      # the remap is skipped.  The environment then aborts before it puts the
+      # cross toolchain on PATH, and the build reads as "Could not create env.
+      # backup directory" plus "make: gcc: Command not found".  The microKORG2
+      # job below needs the same, for the same reason.
+      - name: Make the platform directory writable by the container
+        run: chmod 777 $HOME/Projects/logue/logue-sdk/platform
+
+      - name: Build the host unit
+        run: bash logue/build-drumlogue.sh
+
+      - name: Upload Artifact - units
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinysynth-drumlogue-units
+          path: bin/
+          retention-days: 7
+
+  build-units-microkorg2:
+    name: Build units (microKORG2)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+
+      - name: Install containers tools
+        uses: gbraad-actions/setup-container-tools@v1
+
+      - name: Check out the logue SDK
+        run: |
+          mkdir -p $HOME/Projects/logue
+          git clone --depth 1 https://github.com/korginc/logue-sdk.git $HOME/Projects/logue/logue-sdk
+
+      # see the drumlogue job above: the same platform directory is the build
+      # user's HOME inside the image, and a fresh clone is not writable by the
+      # user the image remaps onto
+      - name: Make the platform directory writable by the container
+        run: chmod 777 $HOME/Projects/logue/logue-sdk/platform
+
+      # a second job rather than a second script: the two platforms build in
+      # the same image and from the same engine, and the only thing they do not
+      # share is which platform directory the SDK's Makefile is run from.  The
+      # artifact name below is what keeps the two downloads apart.
+      - name: Build the microKORG2 host unit
+        run: bash logue/build-microkorg2.sh
+
+      - name: Upload Artifact - microKORG2 units
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinysynth-microkorg2-units
+          path: bin/
+          retention-days: 7

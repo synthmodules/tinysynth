@@ -1,0 +1,48 @@
+/*
+ * atomic - the one C++ header hvcc's generated code wants and wasm32 has no
+ * libc++ to provide.
+ *
+ * A tinysynth module is driven from one thread, so the spinlocks around
+ * Heavy's message queues have no contention to lose.  This is still a real
+ * test-and-set (the wasm is not shared), not a no-op that could let a
+ * re-entrant call through.
+ *
+ * Kept in wrap/wasm, not wrap/hvcc, so native builds keep libstdc++'s header.
+ *
+ * MIT License.  Copyright (c) 2026 Gerard Braad.
+ */
+#ifndef TS_WASM_ATOMIC_H
+#define TS_WASM_ATOMIC_H
+
+namespace std {
+
+enum memory_order {
+    memory_order_relaxed,
+    memory_order_consume,
+    memory_order_acquire,
+    memory_order_release,
+    memory_order_acq_rel,
+    memory_order_seq_cst
+};
+
+struct atomic_flag {
+    volatile bool v;
+
+    atomic_flag() noexcept : v(false) { }
+    atomic_flag(const atomic_flag &) = delete;
+    atomic_flag &operator=(const atomic_flag &) = delete;
+
+    bool test_and_set(memory_order = memory_order_seq_cst) volatile noexcept {
+        bool old = v;
+        v = true;
+        return old;
+    }
+
+    void clear(memory_order = memory_order_seq_cst) volatile noexcept {
+        v = false;
+    }
+};
+
+} /* namespace std */
+
+#endif /* TS_WASM_ATOMIC_H */
