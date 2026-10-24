@@ -90,6 +90,15 @@ HDRS    := $(wildcard include/*.h) $(MODDIR)/config.h \
 TESTDEF := $(if $(MODTEST),-DTS_HAVE_MODULE_TEST)
 
 ifeq ($(HVCC),1)
+# Size.  The generated tree is C++ and its context carries machinery a patch
+# usually never reaches.  -Os plus LTO plus --gc-sections drops what is not
+# reachable, the same combination Boochow's logue SDK generators build with
+# (his config.mk adds -Wl,--gc-sections and the SDK Makefile enables LTO).
+# -ffast-math matches the SDK's own drumlogue options; the shim does no NaN or
+# errno checks.
+HV_SIZE     := -Os -ffunction-sections -fdata-sections -flto -ffast-math \
+               -fomit-frame-pointer -fstrict-aliasing
+HV_LDFLAGS  += -flto -Wl,--gc-sections
 # The shim and every generated translation unit see hvcc's expected platform
 # macros and, through -isystem, the shadow headers in wrap/hvcc/freestanding
 # instead of libc.  The generated tree is C++ for the context and C for the
@@ -103,6 +112,8 @@ HV_CXXFLAGS := $(filter-out -std=%,$(MODFLAGS)) $(HV_INC) \
                -fno-stack-protector -fno-exceptions -fno-rtti \
                -fno-threadsafe-statics -fno-use-cxa-atexit \
                -Wno-unused-parameter -Wno-implicit-fallthrough
+HV_CFLAGS   += $(HV_SIZE)
+HV_CXXFLAGS += $(HV_SIZE)
 HOST_HVOBJS  := $(call hv_objs,$(HOST_DIR))
 ARMHF_HVOBJS := $(call hv_objs,$(ARMHF_DIR))
 A64_HVOBJS   := $(call hv_objs,$(A64_DIR))
@@ -151,6 +162,12 @@ dist: host adapter armhf aarch64 drumlogue mk2
 check-module:
 	@test -f "$(MODDIR)/config.h" || \
 	    { echo "no module '$(MODULE)' in modules/" >&2; exit 1; }
+	@if [ -f "$(MODDIR)/hv_ids.h" ] && \
+	    [ -z "$(wildcard $(HV_DIR)/*.cpp)" ]; then \
+	    echo "module '$(MODULE)' is an hvcc module and $(HV_DIR) is missing." >&2; \
+	    echo "generate it first: tools/hvcc-module.sh $(MODULE) <HeavyClassName>" >&2; \
+	    exit 1; \
+	fi
 
 list:
 	@ls -1 modules

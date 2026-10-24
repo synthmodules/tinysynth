@@ -48,8 +48,12 @@ void abort(void) {
 /* libgcc's ARM divide-by-zero helper (__aeabi_idiv0, pulled in with -lgcc)
  * calls raise(SIGFPE).  An hvcc module has no signal machinery and must not
  * leave an undefined dynamic symbol, so the handler returns and the helper
- * carries on with its result. */
-int raise(int sig) {
+ * carries on with its result.
+ *
+ * Keep a default-visibility definition when -flto is used: LTO cannot see
+ * libgcc's archive member and would otherwise internalise (and drop) this
+ * hidden symbol before that member's reference to raise is resolved. */
+__attribute__((used, visibility("default"))) int raise(int sig) {
     (void)sig;
     return 0;
 }

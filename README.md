@@ -190,8 +190,10 @@ make MODULE=pdnote host check strcheck
 ```
 
 The patch declares its knobs with `@hv_param`; `config.h` and `hv_ids.h` list
-them for the framework and the shim.  The generated tree is checked in, so a
-build needs neither Python nor hvcc.
+them for the framework and the shim.  The generated tree
+(`modules/<name>/hv/`) is ignored by git: run the generator after cloning and
+whenever the patch changes.  Once it exists, a build needs neither Python nor
+hvcc.
 
 `pdwave` takes note pitch on a plain `ts_freq` receiver (hertz) and uses its
 `tune` knob as a multiplier.  `pdnote` uses Pd's own `notein` instead: the shim
@@ -213,7 +215,9 @@ bash logue/build-armhf-module.sh pdwave
 That writes `build/pdwave/armhf/pdwave.synthmodule`, which goes in the
 drumlogue's userfs `Programs/` directory beside `tshost.drmlgunit`.  hvcc
 modules link with `-Wl,-Bsymbolic` and supply `raise()` so the C++ link leaves
-only `R_ARM_RELATIVE` relocations, which is all that loader applies.
+only `R_ARM_RELATIVE` relocations, which is all that loader applies.  The build
+also uses `-Os`, LTO and `--gc-sections`; `pdwave` is about 17.7 KB stripped
+(13.9 KB of code), against 26 KB without them.
 
 An hvcc module is float inside and single-instance, and the ABI has no audio
 input.  Those are deliberate trade-offs of this engine rather than properties

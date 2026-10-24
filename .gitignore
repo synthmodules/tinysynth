@@ -8,6 +8,9 @@ build/
 *.mnlgxdunit
 *.wav
 
+# hvcc output: generated from patch.pd by tools/hvcc-module.sh, never edited.
+modules/*/hv/
+
 # The logue SDK's own Makefile is copied into each unit directory by
 # logue/build-*.sh; it is the SDK's file, not this repository's.
 logue/tshost_*/Makefile
