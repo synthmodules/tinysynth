@@ -13,6 +13,7 @@
  * Optional:
  *   TS_MK2_SCALE_1000  publish non-enum parameters as 0..1000 on microKORG2
  *   TS_PARAM_STR(id, value)  display string for an enum value, or 0
+ *   TS_MODULE_TEST_NOTE  note the generic checks play (default 60)
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
@@ -37,6 +38,12 @@ enum { TS_MODULE_PARAMS(TS_ENUM_ONE) TS_P_COUNT };
 
 #ifndef TS_PARAM_STR
 #define TS_PARAM_STR(id, value) ((void)(id), (void)(value), (const char *)0)
+#endif
+
+/* A drum module maps notes, so the generic checks must play one it responds
+ * to.  Override in config.h. */
+#ifndef TS_MODULE_TEST_NOTE
+#define TS_MODULE_TEST_NOTE 60
 #endif
 
 typedef char ts_param_count_check[

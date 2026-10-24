@@ -13,6 +13,8 @@
 #include <stdio.h>
 
 #include "tinysynth.h"
+#include "config.h"
+#include "ts_config.h"
 
 #ifdef TS_HAVE_MODULE_TEST
 int ts_module_test(const ts_module_t *m, void *inst);
@@ -111,15 +113,15 @@ int main(void) {
     check(render_block() == 0, "silence before note");
 
     m->reset(mem);
-    m->note_on(mem, 60, 100);
+    m->note_on(mem, TS_MODULE_TEST_NOTE, 100);
     check(render_block() > 100, "note on is audible");
-    m->note_off(mem, 60);
+    m->note_off(mem, TS_MODULE_TEST_NOTE);
     check(render_until_silent(4096), "release reaches silence");
 
     /* Every parameter at both ends must stay bounded and not hang. */
     for (i = 0; i < m->num_params; i++) {
         m->set_param(mem, i, m->params[i].min);
-        m->note_on(mem, 48, 127);
+        m->note_on(mem, TS_MODULE_TEST_NOTE, 127);
         for (j = 0; j < 4; j++) render_block();
         m->set_param(mem, i, m->params[i].max);
         for (j = 0; j < 4; j++) render_block();
@@ -129,7 +131,7 @@ int main(void) {
     }
 
     /* reset() drops sounding notes. */
-    m->note_on(mem, 60, 127);
+    m->note_on(mem, TS_MODULE_TEST_NOTE, 127);
     render_block();
     m->reset(mem);
     check(render_block() == 0, "reset silences voices");
@@ -138,8 +140,8 @@ int main(void) {
     m->reset(mem);
     m->set_env_bypass(mem, 1);
     voice = m->max_voices > 3 ? 3 : (uint8_t)(m->max_voices - 1);
-    m->voice_on(mem, voice, 60, 127);
-    m->voice_pitch(mem, voice, 60u << 16);
+    m->voice_on(mem, voice, TS_MODULE_TEST_NOTE, 127);
+    m->voice_pitch(mem, voice, (uint32_t)TS_MODULE_TEST_NOTE << 16);
     m->render_voice(mem, voice, g_buf, TS_MAX_FRAMES, 1);
     {
         uint32_t peak = 0, k;

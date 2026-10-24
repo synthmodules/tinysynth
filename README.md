@@ -24,6 +24,17 @@ make MODULE=fmbass
 `modules/template` is the scaffold; `modules/tiny` is a complete worked example
 (8 voices, oscillator -> filter -> drive -> ADSR).
 
+## Two examples, one code path
+
+- `modules/tiny` — a synth with 9 parameters, 8 voices, ADSR and pitch bend.
+- `modules/drums` — a drum module with 8 parameters of its own, one-shot
+  voices, and GM notes 36 (kick) and 38 (snare).
+
+Neither is special: the ABI, the wrappers and the test runner ask `ts_module()`
+for the name, voice count and parameter table.  A module that wants different
+knobs, different ranges, a fixed note map and no sustain at all is the same
+configuration and the same build.
+
 ## Layout
 
 ```
@@ -35,6 +46,8 @@ modules/<name>/config.h    name, voice count, parameter list
 modules/<name>/module.c    the module, exports ts_module()
 modules/<name>/test.c      optional module-specific checks
 modules/template/          starting point
+modules/tiny/              synth example
+modules/drums/             drum example (GM kick and snare)
 host/tshost.c              dlopen host; renders a WAV or prints peak/RMS
 test/ts_test.c             generic checks every module passes
 wrap/logue/                hand-written drumlogue / microKORG2 ABIs
@@ -67,6 +80,8 @@ Optional, in the same file:
 - `TS_MK2_SCALE_1000` — publish non-enum parameters on the microKORG2's 0..1000
   knob scale and scale them back for the core.  `modules/tiny` uses it.
 - `TS_PARAM_STR(id, value)` — display string for an enum value.
+- `TS_MODULE_TEST_NOTE` — the note the generic checks play.  Default 60; a
+  note-mapped module such as `modules/drums` sets 36.
 
 Limits are checked at compile time: 9 parameters, 8 voices, a 13-character
 name on drumlogue and 8 on microKORG2.
@@ -94,6 +109,15 @@ other for a given block — both advance voice state.
 The generic checks require a note at the declared defaults to be audible and a
 released note to reach silence, so a module that defaults to silence (or has an
 endless release) is a design error, not a test failure to work around.
+
+### Note-mapped and one-shot modules
+
+`modules/drums` shows the other shape.  A voice is triggered by a note (36 or
+38) instead of tracking pitch, and decays on its own: `note_off` is a no-op,
+while `voice_off` still stops a lane because oscillator-slot hosts gate voices
+per block.  It sets `TS_MODULE_TEST_NOTE 36` so the generic checks play a note
+it maps, and it ignores `set_env_bypass` — a drum's decay is the sound, not a
+host-supplied envelope.
 
 ## Build
 
@@ -124,6 +148,8 @@ glibc.  Verify with `readelf -d` and `nm -D -u`.  The host programs
 ./build/tiny/host/tshost build/tiny/host/tiny.synthmodule --list
 ./build/tiny/host/tshost build/tiny/host/tiny.synthmodule \
     --param 1=120 --seconds 2 --out out.wav
+./build/drums/host/tshost build/drums/host/drums.synthmodule \
+    --note 36 --seconds 1 --out kick.wav
 ```
 
 `tshost` writes to `<out>.tmp` and renames it, so a rejected argument or a
