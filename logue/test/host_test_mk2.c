@@ -119,7 +119,8 @@ int main(void) {
     desc.hooks.runtime_context = &ctx;
 
     check(unit_init(&desc) == 0, "unit_init");
-    check(ts_host_count() == 2, "two .synthmodule files were scanned");
+    check(ts_host_count() == 2,
+          "two loadable modules were found; the wrong-arch file was skipped");
     for (i = 0; i < ts_host_count(); i++) {
         const ts_host_entry_t *entry = ts_host_entry(i);
 

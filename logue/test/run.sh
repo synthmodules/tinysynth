@@ -32,8 +32,18 @@ mkdir -p "$OUT/programs"
 # module with its own note map.
 make armhf MODULE=tiny  >/dev/null
 make armhf MODULE=drums >/dev/null
-cp build/tiny/armhf/tiny.synthmodule   "$OUT/programs/"
-cp build/drums/armhf/drums.synthmodule "$OUT/programs/"
+# CC is the ARM cross compiler here, so name the native one explicitly for the
+# desktop artifact the scan must reject.
+make host  MODULE=tiny CC=cc >/dev/null
+cp build/tiny/armhf/tiny-armhf.synthmodule   "$OUT/programs/"
+cp build/drums/armhf/drums-armhf.synthmodule "$OUT/programs/"
+# A file for the wrong architecture must be skipped by the scan, not loaded:
+# the loader checks the ELF class and machine before mapping anything.  The
+# desktop build is x86-64, which is as wrong as aarch64 would be here.
+# HOST_ARCH as the Makefile derives it: the compiler triple, shortened.
+HOST_ARCH=$(cc -dumpmachine | sed -e 's/-.*//' \
+    -e 's/^armv.*/armhf/' -e 's/^arm$/armhf/')
+cp "build/tiny/host/tiny-$HOST_ARCH.synthmodule" "$OUT/programs/"
 
 $CC -O2 -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
     -Iinclude -Iwrap/logue -Ilogue/host -Ilogue/tshost_drumlogue \

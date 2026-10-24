@@ -6,7 +6,9 @@
  * "loads like dlsynth" side of the ABI.
  *
  * Build: make host
- * Use:   ./build/host/tshost build/host/tiny.synthmodule --out tiny.wav
+ * Use:   ./build/tiny/host/tshost build/tiny/host/tiny-x86_64.synthmodule \
+ *            --out tiny.wav
+ *        (the arch suffix is HOST_ARCH, from the compiler's target triple)
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
@@ -47,7 +49,7 @@ static void wav_header(FILE *f, uint32_t frames, uint32_t sr) {
 
 static void usage(const char *argv0) {
     fprintf(stderr,
-        "usage: %s <module.synthmodule> [options]\n"
+        "usage: %s <module-arch.synthmodule> [options]\n"
         "  --list              print the module's parameter table\n"
         "  --out <file.wav>    render a stereo 16-bit WAV\n"
         "  --note <0..127>     note to play (default 60)\n"

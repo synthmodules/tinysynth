@@ -156,8 +156,8 @@ host-supplied envelope.
 make MODULE=tiny                  # native host + checks
 make check MODULE=tiny            # run the checks
 make strcheck MODULE=tiny         # drumlogue + microKORG2 readout strings
-make armhf MODULE=tiny            # 32-bit armhf module and host
-make aarch64 MODULE=tiny          # 64-bit arm module
+make armhf MODULE=tiny            # build/tiny/armhf/tiny-armhf.synthmodule
+make aarch64 MODULE=tiny          # build/tiny/aarch64/tiny-aarch64.synthmodule
 make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
 make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
 make v1 MODULE=tiny               # bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
@@ -211,9 +211,10 @@ maps note-on/note-off to hvcc's fixed `__hv_notein` receiver, so the patch gets
 the note source or a knob, not both; `hvcc-module.sh` prints the plain
 receivers, including `__hv_notein`, to put in `hv_ids.h`.
 
-`build/<name>/host/<name>.synthmodule` is the desktop file (x86-64).  The
-drumlogue's `tshost_drumlogue` silently leaves out any file its ARM ELF loader
-cannot open, which includes that one.  Build the version for the instrument
+`build/<name>/host/<name>-<arch>.synthmodule` is the desktop file (`x86_64` on
+an x86-64 machine; the suffix is `HOST_ARCH`, from the compiler's target
+triple).  The drumlogue's `tshost_drumlogue` silently leaves out any file its
+ARM ELF loader cannot open, which includes that one.  Build the version for the instrument
 with `make MODULE=pdwave armhf`, or, on a host without an ARM C++ cross
 compiler:
 
@@ -221,8 +222,12 @@ compiler:
 bash logue/build-armhf-module.sh pdwave
 ```
 
-That writes `build/pdwave/armhf/pdwave.synthmodule`, which goes in the
-drumlogue's userfs `Programs/` directory beside `tshost.drmlgunit`.  hvcc
+That writes `build/pdwave/armhf/pdwave-armhf.synthmodule`, which goes in the
+drumlogue's userfs `Programs/` directory beside `tshost.drmlgunit`.  The
+architecture is part of every artifact name because `Programs/` is flat: an
+armhf and an aarch64 build of one module would otherwise replace each other,
+and the loader would then skip the survivor with only a missing entry to show
+for it.  hvcc
 modules link with `-Wl,-Bsymbolic` and supply `raise()` so the C++ link leaves
 only `R_ARM_RELATIVE` relocations, which is all that loader applies.  The build
 also uses `-Os`, LTO and `--gc-sections`; `pdwave` is about 17.7 KB stripped
@@ -235,10 +240,10 @@ of the framework; `wrap/hvcc/README.md` has the full list.
 ## Offline use
 
 ```sh
-./build/tiny/host/tshost build/tiny/host/tiny.synthmodule --list
-./build/tiny/host/tshost build/tiny/host/tiny.synthmodule \
+./build/tiny/host/tshost build/tiny/host/tiny-x86_64.synthmodule --list
+./build/tiny/host/tshost build/tiny/host/tiny-x86_64.synthmodule \
     --param 1=120 --seconds 2 --out out.wav
-./build/drums/host/tshost build/drums/host/drums.synthmodule \
+./build/drums/host/tshost build/drums/host/drums-x86_64.synthmodule \
     --note 36 --seconds 1 --out kick.wav
 ```
 
@@ -518,7 +523,7 @@ an hvcc module links with `-Wl,-Bsymbolic` and defines `raise()`.
 ```sh
 bash logue/build-drumlogue.sh      # bin/tshost.drmlgunit (SDK Docker image)
 bash logue/build-microkorg2.sh     # bin/tshost.mk2unit
-bash logue/build-armhf-module.sh pdwave   # build/pdwave/armhf/*.synthmodule
+bash logue/build-armhf-module.sh pdwave   # build/pdwave/armhf/pdwave-armhf.synthmodule
 bash logue/test/run.sh             # both, under qemu-arm, against real modules
 ```
 
@@ -528,8 +533,11 @@ against the device's glibc.  `.github/workflows/build-units.yml` runs the same
 two scripts on every push and uploads `bin/`.
 
 The test proves the file is found, mapped, relocated and driven through the
-unit's entry points.  It cannot prove the instrument's loader accepts the
-unit, and qemu cannot see a stale instruction cache — the board is the verdict.
+unit's entry points.  It also stages the desktop (wrong-architecture) build in
+the same directory and asserts that the scan finds only the two ARM modules,
+so the wrong file is skipped rather than loaded.  It cannot prove the
+instrument's loader accepts the unit, and qemu cannot see a stale instruction
+cache — the board is the verdict.
 
 ## License
 

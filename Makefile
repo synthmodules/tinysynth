@@ -4,8 +4,8 @@
 #   make check MODULE=tiny      run the checks
 #   make new NAME=fmbass        scaffold modules/fmbass from modules/template
 #   make list                   show the modules
-#   make armhf MODULE=tiny      build/tiny/armhf/tiny.synthmodule
-#   make aarch64 MODULE=tiny    build/tiny/aarch64/tiny.synthmodule
+#   make armhf MODULE=tiny      build/tiny/armhf/tiny-armhf.synthmodule
+#   make aarch64 MODULE=tiny    build/tiny/aarch64/tiny-aarch64.synthmodule
 #   make drumlogue MODULE=tiny  build/tiny/armhf/tiny.drmlgunit
 #   make mk2 MODULE=tiny        build/tiny/armhf/tiny.mk2unit
 #   make v1 MODULE=tiny         logue SDK v1: bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
@@ -42,6 +42,18 @@ NTS1MK2TEST_CFLAGS = $(CFLAGS) -Iinclude -Imodules/$(NTS1MK2TEST_MODULE) \
 CC            ?= cc
 CXX           ?= c++
 CROSS_COMPILE ?=
+
+# The module files carry their architecture in the name.  The drumlogue and
+# microKORG2 scan one flat Programs directory, so an armhf and an aarch64 build
+# of the same module cannot share a name: the second copy would replace the
+# first, and the loader's ELF check ("not a 32-bit little-endian object") is
+# then the only thing standing between the player and silence.
+#
+# The desktop tag comes from the compiler, not uname, so a CC= that builds for
+# another machine still names the file for what it contains.  The triples are
+# shortened to the names the devices use: arm/armv7 -> armhf, aarch64 -> itself.
+HOST_ARCH     ?= $(shell $(CC) -dumpmachine 2>/dev/null | sed \
+                   -e 's/-.*//' -e 's/^armv.*/armhf/' -e 's/^arm$$/armhf/')
 ARMHF_CC      ?= $(CROSS_COMPILE)arm-linux-gnueabihf-gcc
 ARMHF_CXX     ?= $(CROSS_COMPILE)arm-linux-gnueabihf-g++
 A64_CC        ?= $(CROSS_COMPILE)aarch64-linux-gnu-gcc
@@ -71,6 +83,10 @@ OUT       := $(BUILD)/$(MODULE)
 HOST_DIR  := $(OUT)/host
 ARMHF_DIR := $(OUT)/armhf
 A64_DIR   := $(OUT)/aarch64
+
+HOST_SYNTHMODULE  := $(HOST_DIR)/$(MODULE)-$(HOST_ARCH).synthmodule
+ARMHF_SYNTHMODULE := $(ARMHF_DIR)/$(MODULE)-armhf.synthmodule
+A64_SYNTHMODULE   := $(A64_DIR)/$(MODULE)-aarch64.synthmodule
 
 # An hvcc module is a Pure Data patch: patch.pd, hv_ids.h and the hvcc output
 # in hv/.  Its core is C++ (hvcc's C target generates a C++ context), so it is
@@ -136,7 +152,7 @@ endif
 
 all: host check strcheck adapter
 
-host: check-module $(HOST_DIR)/tshost $(HOST_DIR)/$(MODULE).synthmodule
+host: check-module $(HOST_DIR)/tshost $(HOST_SYNTHMODULE)
 
 check: check-module $(HOST_DIR)/ts_test
 	$(HOST_DIR)/ts_test
@@ -149,9 +165,9 @@ strcheck: check-module $(HOST_DIR)/dlstr_test $(HOST_DIR)/mk2str_test
 
 adapter: $(HOST_DIR)/ts_adapter.o
 
-armhf: check-module $(ARMHF_DIR)/$(MODULE).synthmodule $(ARMHF_DIR)/tshost
+armhf: check-module $(ARMHF_SYNTHMODULE) $(ARMHF_DIR)/tshost
 
-aarch64: check-module $(A64_DIR)/$(MODULE).synthmodule
+aarch64: check-module $(A64_SYNTHMODULE)
 
 drumlogue: check-module $(ARMHF_DIR)/$(MODULE).drmlgunit
 
@@ -227,10 +243,10 @@ $(HOST_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(HOST_DIR)/hv
 endif
 
 ifeq ($(HVCC),0)
-$(HOST_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(HOST_DIR)
+$(HOST_SYNTHMODULE): $(MODSRC) $(HDRS) | $(HOST_DIR)
 	$(CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc
 else
-$(HOST_DIR)/$(MODULE).synthmodule: $(HOST_HVOBJS_MOD) $(HDRS) | $(HOST_DIR)
+$(HOST_SYNTHMODULE): $(HOST_HVOBJS_MOD) $(HDRS) | $(HOST_DIR)
 	$(CXX) $(HV_LDFLAGS) -o $@ $(HOST_HVOBJS_MOD) -lgcc
 endif
 
@@ -322,11 +338,11 @@ $(ARMHF_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(ARMHF_DIR)/hv
 endif
 
 ifeq ($(HVCC),0)
-$(ARMHF_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(ARMHF_DIR)
+$(ARMHF_SYNTHMODULE): $(MODSRC) $(HDRS) | $(ARMHF_DIR)
 	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) $(MODLDFLAGS) \
 	    -o $@ $(MODSRC) -lgcc
 else
-$(ARMHF_DIR)/$(MODULE).synthmodule: $(ARMHF_HVOBJS_MOD) $(HDRS) | $(ARMHF_DIR)
+$(ARMHF_SYNTHMODULE): $(ARMHF_HVOBJS_MOD) $(HDRS) | $(ARMHF_DIR)
 	$(ARMHF_CXX) $(HV_LDFLAGS) $(ARMHF_FLAGS) -o $@ \
 	    $(ARMHF_HVOBJS_MOD) -lgcc
 endif
@@ -384,9 +400,9 @@ $(A64_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(A64_DIR)/hv
 endif
 
 ifeq ($(HVCC),0)
-$(A64_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(A64_DIR)
+$(A64_SYNTHMODULE): $(MODSRC) $(HDRS) | $(A64_DIR)
 	$(A64_CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc
 else
-$(A64_DIR)/$(MODULE).synthmodule: $(A64_HVOBJS_MOD) $(HDRS) | $(A64_DIR)
+$(A64_SYNTHMODULE): $(A64_HVOBJS_MOD) $(HDRS) | $(A64_DIR)
 	$(A64_CXX) $(HV_LDFLAGS) -o $@ $(A64_HVOBJS_MOD) -lgcc
 endif

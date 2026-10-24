@@ -6,9 +6,12 @@
 #   bash logue/build-armhf-module.sh pdwave
 #   bash logue/build-armhf-module.sh pdwave pdnote
 #
-# The artifact lands in build/<module>/armhf/<module>.synthmodule.  Copy it to
-# the drumlogue's userfs Programs directory -- the flat userfs export, usually
-# /var/lib/drumlogued/userfs/Programs/ -- beside the tshost.drmlgunit unit.
+# The artifact lands in build/<module>/armhf/<module>-armhf.synthmodule.  Copy
+# it to the drumlogue's userfs Programs directory -- the flat userfs export,
+# usually /var/lib/drumlogued/userfs/Programs/ -- beside the tshost.drmlgunit
+# unit.  The name carries the architecture so an aarch64 build of the same
+# module cannot replace it there; the loader would refuse such a file anyway,
+# but a silent missing module is a worse answer than a name that says so.
 #
 # This is for hosts without arm-linux-gnueabihf-gcc/g++.  With a cross
 # compiler installed, `make MODULE=pdwave armhf` is the shorter route; this
@@ -66,13 +69,13 @@ podman run --rm --user 0 --entrypoint /bin/bash \
             # The loader reads .dynsym/.hash; .symtab and .debug_* are dead
             # weight on the instrument (about 16 KB for a small hvcc module).
             arm-unknown-linux-gnueabihf-strip --strip-unneeded \
-                "build/$m/armhf/$m.synthmodule"
+                "build/$m/armhf/$m-armhf.synthmodule"
         done
     ' build-armhf-module "$@"
 
 echo
 for module in "$@"; do
-    echo "wrote $ROOT/build/$module/armhf/$module.synthmodule"
+    echo "wrote $ROOT/build/$module/armhf/$module-armhf.synthmodule"
 done
 echo
 echo "Copy each .synthmodule to the drumlogue's userfs Programs directory,"
