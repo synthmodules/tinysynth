@@ -48,15 +48,21 @@ MODTEST := $(wildcard $(MODDIR)/test.c)
 HDRS    := $(wildcard include/*.h) $(MODDIR)/config.h
 TESTDEF := $(if $(MODTEST),-DTS_HAVE_MODULE_TEST)
 
-.PHONY: all host check adapter armhf aarch64 drumlogue mk2 dist list new clean
+.PHONY: all host check strcheck adapter armhf aarch64 drumlogue mk2 dist list new clean
 .PHONY: check-module
 
-all: host check adapter
+all: host check strcheck adapter
 
 host: check-module $(HOST_DIR)/tshost $(HOST_DIR)/$(MODULE).synthmodule
 
 check: check-module $(HOST_DIR)/ts_test
 	$(HOST_DIR)/ts_test
+
+# The wrappers' readout strings, built natively.  The logue ABI types compile
+# on any host; only the cross builds are restricted to 32-bit ARM.
+strcheck: check-module $(HOST_DIR)/dlstr_test $(HOST_DIR)/mk2str_test
+	$(HOST_DIR)/dlstr_test
+	$(HOST_DIR)/mk2str_test
 
 adapter: $(HOST_DIR)/ts_adapter.o
 
@@ -100,6 +106,16 @@ $(HOST_DIR)/tshost: host/tshost.c include/tinysynth.h | $(HOST_DIR)
 
 $(HOST_DIR)/ts_test: test/ts_test.c $(MODSRC) $(MODTEST) $(HDRS) | $(HOST_DIR)
 	$(CC) $(CFLAGS) $(TESTDEF) $(INCFLAGS) -o $@ test/ts_test.c $(MODSRC) $(MODTEST)
+
+$(HOST_DIR)/dlstr_test: test/wrap_str_test.c wrap/drumlogue/unit.c $(MODSRC) \
+                        $(HDRS) wrap/logue/drumlogue_unit.h | $(HOST_DIR)
+	$(CC) $(CFLAGS) -DTS_NO_EXPORT $(INCFLAGS) -Iwrap/logue -o $@ \
+	    test/wrap_str_test.c wrap/drumlogue/unit.c $(MODSRC)
+
+$(HOST_DIR)/mk2str_test: test/wrap_str_test.c wrap/microkorg2/unit.c $(MODSRC) \
+                         $(HDRS) wrap/logue/microkorg2_unit.h | $(HOST_DIR)
+	$(CC) $(CFLAGS) -DTS_NO_EXPORT -DTS_WRAP_MK2 $(INCFLAGS) -Iwrap/logue \
+	    -o $@ test/wrap_str_test.c wrap/microkorg2/unit.c $(MODSRC)
 
 $(HOST_DIR)/ts_adapter.o: wrap/generic/ts_adapter.c wrap/generic/ts_adapter.h \
                           include/tinysynth.h | $(HOST_DIR)

@@ -12,13 +12,18 @@
 #include "tinysynth.h"
 #include "config.h"
 #include "ts_config.h"
+#include "ts_readout.h"
 #include "drumlogue_unit.h"
 
-/* The tinysynth PTYPE_* values are copied from the logue ABI, so a config's
- * type can be used as a drumlogue type without a mapping table. */
+/* Every parameter is declared as strings, whatever the module says, because
+ * the drumlogue only calls unit_get_param_str_value() for a strings parameter:
+ * for any other type it formats the value itself and the name in our readout
+ * is never asked for.  That is the same thing rgkphost_drumlogue's header.c
+ * does, and for the same reason.  The module's own type is unchanged in
+ * ts_module()'s table, so a host that is not a logue device still sees it. */
 #define TS_DL_ROW_ONE(name, min, max, center, init, type) \
     { (int16_t)(min), (int16_t)(max), (int16_t)(center), (int16_t)(init), \
-      (uint8_t)(type), 0, 0, 0, {#name} },
+      (uint8_t)DL_PTYPE_STRINGS, 0, 0, 0, {#name} },
 
 #define TS_DL_NAME_CHECK(name, ...) \
     typedef char ts_dl_name_##name[ \
@@ -36,6 +41,9 @@ static void              *s_inst;
 static int                s_ready;
 
 static ts_q15_t s_scratch[TS_MAX_FRAMES];
+
+/* One readout per parameter: a panel collects every string before drawing. */
+static char s_str[TS_P_COUNT][TS_READOUT_LEN];
 
 /* ------------------------------------------------------------- metadata --- */
 
@@ -138,8 +146,13 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
     return id < (uint8_t)unit_header.num_params ? unit_header.params[id].init : 0;
 }
 
+/* The readout the panel draws under the knob: the parameter's name and the
+ * value, as regine's rgkphost units do -- the string replaces the number, so
+ * the name has to be in it. */
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
-    return TS_PARAM_STR(id, value);
+    if (id >= (uint8_t)TS_P_COUNT) return 0;
+    return ts_readout(s_str[id], sizeof s_str[id], unit_header.params[id].name,
+                      value, TS_PARAM_STR(id, value));
 }
 
 TS_UNIT_EXPORT const uint8_t *unit_get_param_bmp_value(uint8_t id, int32_t value) {

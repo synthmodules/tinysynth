@@ -12,7 +12,8 @@
  *
  * Optional:
  *   TS_MK2_SCALE_1000  publish non-enum parameters as 0..1000 on microKORG2
- *   TS_PARAM_STR(id, value)  display string for an enum value, or 0
+ *   TS_PARAM_STR(id, value)  the value's words ("Saw") in the panel readout;
+ *                            the wrapper prefixes the parameter's name
  *   TS_MODULE_TEST_NOTE  note the generic checks play (default 60)
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.

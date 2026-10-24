@@ -50,6 +50,7 @@ modules/tiny/              synth example
 modules/drums/             drum example (GM kick and snare)
 host/tshost.c              dlopen host; renders a WAV or prints peak/RMS
 test/ts_test.c             generic checks every module passes
+test/wrap_str_test.c       the wrappers' panel readout strings
 wrap/logue/                hand-written drumlogue / microKORG2 ABIs
 wrap/drumlogue/unit.c      generic drumlogue synth unit
 wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
@@ -73,13 +74,17 @@ A parameter is declared once, in `TS_MODULE_PARAMS`:
 
 `X(Name, min, max, center, init, type)`.  `ts_config.h` turns that into
 `TS_P_WAVE` ... `TS_P_COUNT` and into the `ts_param_t` table, so the module,
-the drumlogue header and the microKORG2 header cannot disagree.
+the drumlogue header and the microKORG2 header cannot disagree.  `Name` is also
+the name the panel readout carries in front of the value, so it has to identify
+the parameter and fit the microKORG2's 8 characters.
 
 Optional, in the same file:
 
 - `TS_MK2_SCALE_1000` — publish non-enum parameters on the microKORG2's 0..1000
   knob scale and scale them back for the core.  `modules/tiny` uses it.
-- `TS_PARAM_STR(id, value)` — display string for an enum value.
+- `TS_PARAM_STR(id, value)` — the value's own words in the panel readout
+  (`"Saw"`, `"1/8"`); without it the value is decimal.  The wrappers put the
+  parameter's name in front, so the slot reads `WAVE Saw`.
 - `TS_MODULE_TEST_NOTE` — the note the generic checks play.  Default 60; a
   note-mapped module such as `modules/drums` sets 36.
 
@@ -124,6 +129,7 @@ host-supplied envelope.
 ```sh
 make MODULE=tiny                  # native host + checks
 make check MODULE=tiny            # run the checks
+make strcheck MODULE=tiny         # check both wrappers' readout strings
 make armhf MODULE=tiny            # 32-bit armhf module and host
 make aarch64 MODULE=tiny          # 64-bit arm module
 make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
@@ -186,6 +192,25 @@ and a host checks `struct_size >= sizeof(ts_module_t)` before using the vtable.
 - **Blackfin**: the core uses only `int16_t`/`int32_t`/`uint32_t` arithmetic.
   The 64-bit multiplies are at control rate (note increments, fractional
   pitch), not in the sample loop.  No libm and no libc are required.
+
+Both logue wrappers answer `unit_get_param_str_value` with the parameter's name
+and its value — `"CUTOFF 64"`, `"WAVE Saw"` — the same shape regine's `rgkphost`
+units give their hosted FX slots.  A panel draws that string instead of the
+number, so it is the only place the name can come from.  Values above 127 and
+negative ranges are written in full; the range is whatever the module declared.
+
+A logue device asks for that string only when the parameter is declared
+`k_unit_param_type_strings`; for every other type it formats the value itself
+and the name never appears.  Both wrappers therefore declare every parameter as
+strings, as `rgkphost_drumlogue`'s `header.c` does.  The module's own type is
+still what `ts_module()` reports, so a host that is not a logue device keeps
+it.  On microKORG2 the readout is the module's value, not the published 0..1000
+knob position, and it is already right before `unit_init` has run.
+
+The device's own value column was measured at eight characters (regine's
+`nfxhost_platform.h`), so a longer readout is ellipsised on the instrument
+although regine's panel draws it whole.  A module whose names must be readable
+on the hardware's own display should keep the name and value inside that.
 
 ## License
 

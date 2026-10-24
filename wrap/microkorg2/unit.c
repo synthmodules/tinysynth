@@ -17,6 +17,7 @@
 #include "tinysynth.h"
 #include "config.h"
 #include "ts_config.h"
+#include "ts_readout.h"
 #include "microkorg2_unit.h"
 
 #if TS_MK2_SCALE_1000
@@ -30,13 +31,19 @@
 #define TS_MK2_PUBLISH(v, lo, hi, type) (v)
 #endif
 
-/* Names are 8 characters and the unit name 8 in the microKORG2 ABI. */
+/* Names are 8 characters and the unit name 8 in the microKORG2 ABI.
+ *
+ * `type` still decides whether a value is published on the 0..1000 scale, but
+ * the declared type is strings for every parameter: the microKORG2 only calls
+ * unit_get_param_str_value() for a strings parameter, and any other type it
+ * formats itself -- which would show a number and never the name.  The
+ * module's own type stays in ts_module()'s table. */
 #define TS_MK2_ROW_ONE(name, min, max, center, init, type) \
     { (int16_t)TS_MK2_PUBLISH(min, min, max, type), \
       (int16_t)TS_MK2_PUBLISH(max, min, max, type), \
       (int16_t)TS_MK2_PUBLISH(center, min, max, type), \
       (int16_t)TS_MK2_PUBLISH(init, min, max, type), \
-      (uint8_t)(type), 0, 0, 0, {#name} },
+      (uint8_t)MK2_PTYPE_STRINGS, 0, 0, 0, {#name} },
 
 #define TS_MK2_NAME_CHECK(name, ...) \
     typedef char ts_mk2_name_##name[ \
@@ -60,6 +67,9 @@ static int16_t                 s_raw[TS_MAX_PARAMS];
 
 static ts_q15_t s_scratch[TS_MAX_FRAMES];
 
+/* One readout per parameter: a panel collects every string before drawing. */
+static char s_str[TS_P_COUNT][TS_READOUT_LEN];
+
 /* microKORG2 pitch[] is a MIDI note number, with the bend in the fraction. */
 static uint32_t ts_note_q16(float pitch) {
     if (pitch <= 0.0f) return 0u;
@@ -67,9 +77,13 @@ static uint32_t ts_note_q16(float pitch) {
     return (uint32_t)(pitch * 65536.0f + 0.5f);
 }
 
-/* Published value -> the module's native range.  Enums are published as-is. */
-static int32_t ts_core_value(uint8_t id, int32_t value) {
-    const ts_param_t *p = &s_mod->params[id];
+/* Published value -> the module's native range.  Enums are published as-is.
+ *
+ * The descriptor is passed in rather than read from the loaded instance: a
+ * panel asks every parameter for its text as it draws, and rgkphost's FX
+ * slots are read out at scan time so the text cannot change under a player.
+ * Taking it from ts_module() gives the same answer before unit_init has run. */
+static int32_t ts_core_value(const ts_param_t *p, int32_t value) {
 #if TS_MK2_SCALE_1000
     if (p->type != (uint8_t)TS_PTYPE_ENUM) {
         int32_t range = (int32_t)p->max - (int32_t)p->min;
@@ -202,7 +216,7 @@ TS_UNIT_EXPORT void unit_set_param_value(uint8_t id, int32_t value) {
     if (value < p->min) value = p->min;
     if (value > p->max) value = p->max;
     s_raw[id] = (int16_t)value;
-    s_mod->set_param(s_inst, id, ts_core_value(id, value));
+    s_mod->set_param(s_inst, id, ts_core_value(&s_mod->params[id], value));
 }
 
 TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
@@ -210,8 +224,17 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
     return id < (uint8_t)unit_header.num_params ? unit_header.params[id].init : 0;
 }
 
+/* The readout the panel draws under the knob: the parameter's name and the
+ * module's own value, not the published 0..1000 knob position -- the same
+ * spelling the rgkphost units give their FX slots. */
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
-    return TS_PARAM_STR(id, value);
+    const ts_module_t *m = ts_module();
+    int32_t native = value;
+
+    if (id >= (uint8_t)TS_P_COUNT) return 0;
+    if (m && id < m->num_params) native = ts_core_value(&m->params[id], value);
+    return ts_readout(s_str[id], sizeof s_str[id], unit_header.params[id].name,
+                      native, TS_PARAM_STR(id, native));
 }
 
 TS_UNIT_EXPORT const uint8_t *unit_get_param_bmp_value(uint8_t id, int32_t value) {
