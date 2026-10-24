@@ -6,6 +6,8 @@ build/
 *.ntkdigunit
 *.prlgunit
 *.mnlgxdunit
+# NTS-1 mkII unit (logue SDK v2, Cortex-M7).
+*.nts1mkiiunit
 *.wav
 
 # hvcc output: generated from patch.pd by tools/hvcc-module.sh, never edited.

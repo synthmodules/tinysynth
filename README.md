@@ -3,7 +3,8 @@
 A framework for small integer synth modules.  A module is one `config.h` plus
 one `module.c` -- or a Pure Data patch compiled with hvcc -- and from that you
 get a `.synthmodule` that loads like `dlsynth`, a drumlogue unit, a
-microKORG2 oscillator unit, and a compile-in adapter for other hosts.
+microKORG2 oscillator unit, an NTS-1 mkII oscillator unit, and a compile-in
+adapter for other hosts.
 
 - Q15 audio, integer phase, no float in the core (integer modules; an hvcc
   module is float inside, behind the same ABI).
@@ -54,18 +55,22 @@ modules/pdnote/            Pure Data example using notein
 host/tshost.c              dlopen host; renders a WAV or prints peak/RMS
 test/ts_test.c             generic checks every module passes
 test/wrap_str_test.c       the wrappers' panel readout strings
-wrap/logue/                hand-written drumlogue / microKORG2 ABIs
+wrap/logue/                hand-written drumlogue / microKORG2 / NTS-1 mkII ABIs
 wrap/drumlogue/unit.c      generic drumlogue synth unit
 wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
+wrap/nts1mk2/unit.c        generic NTS-1 mkII oscillator unit
 wrap/v1/unit.c             generic logue SDK v1 oscillator (NTS-1 mkI, ...)
 wrap/generic/              compile-in adapter for other platforms
 wrap/hvcc/                 Pure Data (hvcc) modules; see its README
 tools/hvcc-module.sh       regenerate an hvcc module's generated tree
 logue/v1/                  the SDK v1 Makefile and project definition
 logue/build-v1.sh          builds the three v1 packages in the SDK container
+logue/nts1mk2/             the NTS-1 mkII unit Makefile and project definition
+logue/build-nts1mk2.sh     builds an NTS-1 mkII unit in the same container
 logue/build-armhf-module.sh  builds a module's armhf .synthmodule in the container
 test/v1/userosc.h          stand-in for the SDK's <userosc.h>, for the test
 test/v1_test.c             the v1 wrapper against a module, natively
+test/nts1mk2_test.c        the NTS-1 mkII wrapper against a module, natively
 tools/v1-manifest.c        manifest.json from a module's config.h
 logue/host/                ELF loader and slot engine for the file host
 logue/tshost_drumlogue/    drumlogue unit that loads a module from userfs
@@ -150,13 +155,15 @@ host-supplied envelope.
 ```sh
 make MODULE=tiny                  # native host + checks
 make check MODULE=tiny            # run the checks
-make strcheck MODULE=tiny         # check both wrappers' readout strings
+make strcheck MODULE=tiny         # drumlogue + microKORG2 readout strings
 make armhf MODULE=tiny            # 32-bit armhf module and host
 make aarch64 MODULE=tiny          # 64-bit arm module
 make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
 make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
 make v1 MODULE=tiny               # bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
+make nts1mk2 MODULE=tiny          # bin/tiny.nts1mkiiunit
 make v1test                       # the v1 wrapper against modules/tiny
+make nts1mk2test                  # the NTS-1 mkII wrapper against modules/tiny
 make dist MODULE=tiny             # everything the toolchains allow
 ```
 `CROSS_COMPILE` is a *directory* prefix, so the default triple stays intact:
@@ -166,7 +173,9 @@ make dist MODULE=tiny             # everything the toolchains allow
 An hvcc module also needs a C++ cross compiler; `CROSS_COMPILE` supplies it
 (`...-g++`), or name `ARMHF_CXX` / `A64_CXX`.  Integer modules do not.
 
-Every output lands under `build/<module>/`; `make clean` removes all of them.
+Every local output lands under `build/<module>/`; the v1 packages and the
+NTS-1 mkII unit are built in the SDK container and land in `bin/`, because
+their SDK Makefiles own the packaging step.  `make clean` removes `build/`.
 
 Module and unit artifacts are ordinary shared objects with no `DT_NEEDED` and
 no undefined symbols, which is what keeps them independent of the device's
@@ -259,6 +268,10 @@ and a host checks `struct_size >= sizeof(ts_module_t)` before using the vtable.
   reads `pitch[8]` and `trigger` from `unit_runtime_osc_context_t`, renders one
   core voice per lane, and ignores `unit_note_on`/`unit_pitch_bend` because the
   runtime has already put both in the context.
+- **NTS-1 mkII**: `wrap/nts1mk2/unit.c` is the other oscillator-slot unit, but
+  the SDK 2.0 runtime gives it one voice, a pitch in the context and ten
+  parameters.  It is built by the SDK's Cortex-M7 Makefile into a
+  `.nts1mkiiunit` (see below).
 - **Compile-in**: `wrap/generic/ts_adapter.c` holds an instance and scratch
   buffer in `ts_adapter_t` and gives plain
   `init`/`render_stereo`/`note_on`/`set_param` entry points.  Link the module
@@ -268,7 +281,7 @@ and a host checks `struct_size >= sizeof(ts_module_t)` before using the vtable.
   The 64-bit multiplies are at control rate (note increments, fractional
   pitch), not in the sample loop.  No libm and no libc are required.
 
-Both compiled logue wrappers answer `unit_get_param_str_value` with the value
+The compiled logue wrappers answer `unit_get_param_str_value` with the value
 alone — `"64"`, `"Saw"` — because the knob's name is already in the
 `unit_header` row, generated from the module's `config.h`.  Prefixing the name
 there printed it twice, once by the panel from the header and once by the
@@ -278,11 +291,12 @@ module declared.
 
 A logue device asks for that string only when the parameter is declared
 `k_unit_param_type_strings`; for every other type it formats the value itself
-and the name never appears.  Both wrappers therefore declare every parameter as
-strings, as `rgkphost_drumlogue`'s `header.c` does.  The module's own type is
-still what `ts_module()` reports, so a host that is not a logue device keeps
-it.  On microKORG2 the readout is the module's value, not the published 0..1000
-knob position, and it is already right before `unit_init` has run.
+and the name never appears.  All three wrappers therefore declare every
+parameter as strings, as `rgkphost_drumlogue`'s `header.c` does.  The module's
+own type is still what `ts_module()` reports, so a host that is not a logue
+device keeps it.  On microKORG2 the readout is the module's value, not the
+published 0..1000 knob position, and it is already right before `unit_init` has
+run.
 
 The host units are the exception: their header can only label a slot `P 1`, so
 the hosted module's name has to travel in the string.  They follow rgntsynth's
@@ -331,6 +345,13 @@ carries the module it plays: these devices give a unit no filesystem to scan
 and 32KB to live in, so `modules/<module>/module.c` is linked with the wrapper
 rather than loaded at run time.
 
+An hvcc module takes the same path — `make v1 MODULE=pdwave` links the
+generated tree and `wrap/v1/unit.c` into the unit.  The v1 budget is the tight
+one: `-Os`, LTO and `--gc-sections` are on there too, and `pdwave` takes
+12,220 of the 32,768 bytes the linker script allows (12,832 bytes `.bss`),
+`pdnote` 13,524.  Both leave room for the six parameters and the note stream;
+without LTO `pdwave` was 16,504.
+
 The manifest itself is generated, never checked in: `tools/v1-manifest.c`
 expands the module's `config.h` into `manifest.json`, so the parameter ranges
 a device reads are the ones the wrapper and the compiled units read, not a
@@ -369,6 +390,69 @@ That test proves the wrapper, not the package.  Loading the package is a manual
 run on the instrument; regine's `rgnthost_drumlogue` v1 loader suite
 (`test/v1.sh` in that unit) is the only loader here that can place a v1 unit
 off a device, and it is a necessary condition rather than the verdict.
+
+## NTS-1 mkII: logue SDK 2.0, Cortex-M7
+
+`wrap/logue/nts1mk2_unit.h` mirrors the SDK 2.0 ABI by hand and
+`wrap/nts1mk2/unit.c` is the fourth compiled wrapper.  The instrument is a
+Cortex-M7 whose units are shared objects loaded from `.nts1mkiiunit` packages,
+so the SDK's own `platform/nts-1_mkii` Makefile builds this one; the tree keeps
+only its project definition in `logue/nts1mk2/`.
+
+```sh
+make nts1mk2 MODULE=tiny                  # bin/tiny.nts1mkiiunit
+make nts1mk2 MODULE=pdwave                # an hvcc module takes the same path
+UNIT_ID=0x12345678 make nts1mk2 MODULE=tiny
+```
+
+`LOGUE_SDK_PATH` defaults to `~/Projects/logue/logue-sdk`, which must be SDK
+2.0 (a checkout with the `nts-1_mkii` platform).  As with v1, the build runs in
+the dev-env container; the SDK is mounted read-only, and its `common/` and
+`ld/` are copied into the container's writable `/workspace` because the SDK's
+environment writes a session backup under `HOME` and its Makefile expects the
+project inside the platform tree.  The unit id is `UNIT_ID` or, by default, a
+CRC of the module name, so two modules built here cannot claim one slot; the
+developer id is the one the v1 units carry (`DEV_ID` overrides it).
+
+What the runtime gives the unit, and what the wrapper does with it:
+
+- **Ten parameters.** The first two are the A/B knobs; the rest are under the
+  encoder with OSC held.  Every row is declared
+  `k_unit_param_type_strings`, so the module's enum words come from
+  `TS_PARAM_STR` and a plain value is written in decimal.  The device passes
+  values within the row's declared range, so the module's own ranges are used
+  unchanged — unlike microKORG2, there is no 0..1000 scaling.
+- **Pitch every block.** `unit_runtime_osc_context_t.pitch` carries the note
+  (high byte) and fraction (low byte) with glide and bend already applied; it
+  is republished to every voice as Q16.16 on every block.
+  `unit_pitch_bend()` is a no-op for that reason — applying it as well would
+  bend twice.
+- **Gates.** The sequencer's gate arrives as note 0xFF, which is not a MIDI
+  note, so `unit_note_on`/`unit_note_off` route it to the module's
+  `gate_on`/`gate_off`; real notes go to `note_on`/`note_off`.
+- **The envelope is the module's.** The unit owns its amplitude EG, so the
+  wrapper sets `set_env_bypass(0)` and the module's own ADSR runs; the
+  instrument adds none.
+- **Float output.** The module's Q15 sample over 32768, matching the Cortex-M7's
+  hard float.
+
+The header is 408 bytes generated from `config.h`: target `0x0504` (platform 5,
+oscillator module 4), API 2.0.0, the module's name and its parameters.  A
+package is a stripped, dynamically linked shared object with no `DT_NEEDED` and
+no undefined dynamic symbols; `logue/build-nts1mk2.sh` reports the ELF type,
+the header size, those two checks and the section sizes.  `tiny` is 8,852 bytes
+(4,680 of code); the hvcc modules are `pdwave` at 36,200 (16,844 code, 12,952
+`bss` — mostly the generated context and arena) and `pdnote` at 42,128 (19,716
+code).  LTO is deliberately not enabled: the SDK's own Makefile notes that it
+breaks the PLT code a shared unit needs.  `-ffunction-sections`,
+`-fdata-sections` and `--gc-sections` drop what a patch never reaches instead.
+
+`make nts1mk2test` builds the wrapper natively and compares it with a module
+instance driven directly, the way `make v1test` does: the descriptor refusals,
+the header rows, the pushed defaults, clamped values, the readout strings,
+per-block pitch, the no-op bend, a block longer than `TS_MAX_FRAMES`, the gate
+note, all-notes-off and teardown.  Like the v1 test it proves the wrapper, not
+the package: loading it is a manual run on the instrument.
 
 ## Host unit: a module loaded from the device filesystem
 

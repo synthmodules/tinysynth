@@ -58,10 +58,22 @@ UDEFS   += -DHV_SIMD_NONE=1 -DHV_SIMD_NEON=0 -DHV_SIMD_SSE=0 \
            -DHV_SIMD_AVX=0 -DHV_BARE_METAL=1 -DNDEBUG
 UCOPT   += -fno-builtin -fno-stack-protector
 UCXXOPT += -fno-threadsafe-statics -fno-use-cxa-atexit
+# The v1 budget counts code, constants, variables, heap and stack in 32 KB;
+# LTO and --gc-sections drop the generated C++ a patch never reaches.  The
+# same combination the drumlogue build uses (see the top-level Makefile).
+UCOPT   += -ffunction-sections -fdata-sections -flto -ffast-math \
+           -fomit-frame-pointer
+UCXXOPT += -ffunction-sections -fdata-sections -flto -ffast-math \
+           -fomit-frame-pointer
 else
 UCSRC  += /ts/modules/$(MODULE)/module.c
 endif
 
 ULIB  = -lm
+
+ifneq ($(HVCC),)
+# LTO decisions happen at link time; --gc-sections drops what LTO internalised.
+ULIB += -flto -Wl,--gc-sections
+endif
 
 ULIBDIR =

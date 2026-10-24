@@ -127,8 +127,22 @@ be discovered later:
   shim, the ABI pitch table and a self-contained libc; `.bss` is the static
   arena, not file size.  `-mthumb` would save another ~4 KB, but the SDK's
   drumlogue toolchain builds ARM, so it is left alone.
-- **logue SDK v1** allows six parameters and about 32 KB per unit; an hvcc
-  module fits three knobs and a small patch, not a large one.
+- **logue SDK v1** allows six parameters and 32 KB per unit, and that 32 KB
+  counts code, constants, variables, heap and stack.  hvcc modules build there
+  with the same `-Os`/LTO/`--gc-sections` recipe as the drumlogue: `pdwave`
+  takes 12,220 bytes of the payload and 12,832 bytes of `.bss`, `pdnote`
+  13,524 and 12,832.  Both fit, but a large patch will not; the static arena
+  is the first thing to shrink.
+- **logue SDK v2** names four devices.  `drumlogue` (Cortex-A7, armhf) and
+  `microKORG2` (Cortex-A7, armhf) are wrapped here as `wrap/drumlogue` and
+  `wrap/microkorg2`, each compiled as a unit around one module, and the
+  armhf `.synthmodule` also runs in `tshost_*`.  `NTS-1 mkII` (Cortex-M7) is
+  wrapped as `wrap/nts1mk2` and built by the SDK's own `nts-1_mkii` Makefile in
+  its container (`make nts1mk2 MODULE=pdwave`): `pdwave` is 36,200 bytes
+  stripped with 16,844 of text, `pdnote` 42,128 and 19,716.  LTO is left off
+  there, because the SDK notes it breaks the PLT code a shared unit needs;
+  `--gc-sections` does the trimming instead.  NTS-3 is the remaining SDK 2.0
+  device and has its own target makefile; this tree has no wrapper for it.
 - **Cross toolchains.** The C++ context needs a C++ cross compiler:
   `arm-linux-gnueabihf-g++` and `aarch64-linux-gnu-g++`, named by
   `ARMHF_CXX` / `A64_CXX` if not on `PATH`.  A C-only cross toolchain cannot

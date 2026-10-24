@@ -78,6 +78,12 @@ if [ ! -f "$ROOT/modules/$MODULE/config.h" ]; then
     echo "Error: no module '$MODULE' in $ROOT/modules" >&2
     exit 1
 fi
+if [ -f "$ROOT/modules/$MODULE/hv_ids.h" ] && \
+   ! ls "$ROOT/modules/$MODULE/hv/"*.cpp >/dev/null 2>&1; then
+    echo "Error: module '$MODULE' is an hvcc module and modules/$MODULE/hv is missing." >&2
+    echo "       generate it first: tools/hvcc-module.sh $MODULE <HeavyClassName>" >&2
+    exit 1
+fi
 
 mkdir -p "$BIN_DIR" "$STAGE_DIR" "$OUT_DIR"
 # The container writes as its own uid, which rootless podman maps to a subuid

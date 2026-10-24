@@ -9,7 +9,9 @@
 #   make drumlogue MODULE=tiny  build/tiny/armhf/tiny.drmlgunit
 #   make mk2 MODULE=tiny        build/tiny/armhf/tiny.mk2unit
 #   make v1 MODULE=tiny         logue SDK v1: bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
+#   make nts1mk2 MODULE=tiny    NTS-1 mkII: bin/tiny.nts1mkiiunit
 #   make v1test                 the v1 wrapper's checks, against modules/tiny
+#   make nts1mk2test            the NTS-1 mkII wrapper's checks, same module
 #   make dist MODULE=tiny       everything the installed toolchains allow
 #
 # CROSS_COMPILE is a directory prefix, so the default compiler names stay
@@ -29,6 +31,13 @@ V1TEST_MODULE ?= tiny
 # Recursive, so it picks up CFLAGS as it is finally defined rather than as it
 # stands here.
 V1TEST_CFLAGS = $(CFLAGS) -Iinclude -Imodules/$(V1TEST_MODULE) -Iwrap/v1 -Itest/v1
+
+# The NTS-1 mkII wrapper's check is the same idea: one reference module, so
+# the check says something about the wrapper and not about whichever module is
+# being built.  Its ABI header lives in wrap/logue and is host-clean.
+NTS1MK2TEST_MODULE ?= tiny
+NTS1MK2TEST_CFLAGS = $(CFLAGS) -Iinclude -Imodules/$(NTS1MK2TEST_MODULE) \
+                     -Iwrap/logue
 
 CC            ?= cc
 CXX           ?= c++
@@ -123,7 +132,7 @@ A64_HVOBJS_MOD   := $(A64_HVOBJS) $(A64_DIR)/hv/ts_hv_libc.o
 endif
 
 .PHONY: all host check strcheck adapter armhf aarch64 drumlogue mk2 dist list new clean
-.PHONY: check-module v1 v1test
+.PHONY: check-module v1 v1test nts1mk2 nts1mk2test
 
 all: host check strcheck adapter
 
@@ -154,8 +163,21 @@ mk2: check-module $(ARMHF_DIR)/$(MODULE).mk2unit
 v1:
 	MODULE=$(MODULE) bash logue/build-v1.sh $(V1_PLATFORM)
 
+# The NTS-1 mkII unit is built by the SDK's own Cortex-M7 Makefile in the same
+# dev-env container; like the v1 packages it lands in bin/ and has no local
+# intermediate artifact.  UNIT_ID names the unit inside the developer id and
+# defaults to a CRC of the module name.
+nts1mk2:
+	MODULE=$(MODULE) UNIT_ID=$(UNIT_ID) bash logue/build-nts1mk2.sh
+
 v1test: $(HOST_DIR)/v1_test
 	$(HOST_DIR)/v1_test
+
+# The NTS-1 mkII ABI is mirrored in wrap/logue/nts1mk2_unit.h and compiles on
+# any host; the wrapper and the reference module are linked into one binary and
+# the wrapper's audio is compared with a directly driven module instance.
+nts1mk2test: $(HOST_DIR)/nts1mk2_test
+	$(HOST_DIR)/nts1mk2_test
 
 dist: host adapter armhf aarch64 drumlogue mk2
 
@@ -270,6 +292,14 @@ $(HOST_DIR)/v1_test: test/v1_test.c test/v1/userosc.h wrap/v1/unit.c \
                      $(wildcard include/*.h) | $(HOST_DIR)
 	$(CC) $(V1TEST_CFLAGS) -o $@ test/v1_test.c wrap/v1/unit.c \
 	    modules/$(V1TEST_MODULE)/module.c -lm
+
+$(HOST_DIR)/nts1mk2_test: test/nts1mk2_test.c wrap/nts1mk2/unit.c \
+                          wrap/logue/nts1mk2_unit.h \
+                          modules/$(NTS1MK2TEST_MODULE)/module.c \
+                          modules/$(NTS1MK2TEST_MODULE)/config.h \
+                          $(wildcard include/*.h) | $(HOST_DIR)
+	$(CC) $(NTS1MK2TEST_CFLAGS) -o $@ test/nts1mk2_test.c \
+	    wrap/nts1mk2/unit.c modules/$(NTS1MK2TEST_MODULE)/module.c -lm
 
 $(HOST_DIR)/ts_adapter.o: wrap/generic/ts_adapter.c wrap/generic/ts_adapter.h \
                           include/tinysynth.h | $(HOST_DIR)
