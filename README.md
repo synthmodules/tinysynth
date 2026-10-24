@@ -1,11 +1,12 @@
 # tinysynth
 
 A framework for small integer synth modules.  A module is one `config.h` plus
-one `module.c`; from that you get a `.synthmodule` that loads like `dlsynth`,
-a drumlogue unit, a microKORG2 oscillator unit, and a compile-in adapter for
-other hosts.
+one `module.c` -- or a Pure Data patch compiled with hvcc -- and from that you
+get a `.synthmodule` that loads like `dlsynth`, a drumlogue unit, a
+microKORG2 oscillator unit, and a compile-in adapter for other hosts.
 
-- Q15 audio, integer phase, no float in the core.
+- Q15 audio, integer phase, no float in the core (integer modules; an hvcc
+  module is float inside, behind the same ABI).
 - No libc, no `malloc`, no `DT_NEEDED`: a module is freestanding and does not
   care which glibc the device has.
 - At most 9 parameters and 8 voices; names fit the smallest platform.
@@ -48,6 +49,8 @@ modules/<name>/test.c      optional module-specific checks
 modules/template/          starting point
 modules/tiny/              synth example
 modules/drums/             drum example (GM kick and snare)
+modules/pdwave/            Pure Data example, built with hvcc
+modules/pdnote/            Pure Data example using notein
 host/tshost.c              dlopen host; renders a WAV or prints peak/RMS
 test/ts_test.c             generic checks every module passes
 test/wrap_str_test.c       the wrappers' panel readout strings
@@ -56,8 +59,11 @@ wrap/drumlogue/unit.c      generic drumlogue synth unit
 wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
 wrap/v1/unit.c             generic logue SDK v1 oscillator (NTS-1 mkI, ...)
 wrap/generic/              compile-in adapter for other platforms
+wrap/hvcc/                 Pure Data (hvcc) modules; see its README
+tools/hvcc-module.sh       regenerate an hvcc module's generated tree
 logue/v1/                  the SDK v1 Makefile and project definition
 logue/build-v1.sh          builds the three v1 packages in the SDK container
+logue/build-armhf-module.sh  builds a module's armhf .synthmodule in the container
 test/v1/userosc.h          stand-in for the SDK's <userosc.h>, for the test
 test/v1_test.c             the v1 wrapper against a module, natively
 tools/v1-manifest.c        manifest.json from a module's config.h
@@ -157,12 +163,61 @@ make dist MODULE=tiny             # everything the toolchains allow
 `make armhf CROSS_COMPILE=/opt/cross/bin/`.  Or name a compiler directly:
 `ARMHF_CC=/opt/cross/bin/arm-linux-gnueabihf-gcc`.
 
+An hvcc module also needs a C++ cross compiler; `CROSS_COMPILE` supplies it
+(`...-g++`), or name `ARMHF_CXX` / `A64_CXX`.  Integer modules do not.
+
 Every output lands under `build/<module>/`; `make clean` removes all of them.
 
 Module and unit artifacts are ordinary shared objects with no `DT_NEEDED` and
 no undefined symbols, which is what keeps them independent of the device's
 glibc.  Verify with `readelf -d` and `nm -D -u`.  The host programs
 (`tshost`) are normal libc programs and do not take that path.
+
+## Pure Data modules
+
+A module can also be a Pure Data patch.  [hvcc](https://github.com/enzienaudio/hvcc)
+compiles `modules/<name>/patch.pd` to a C++ Heavy context; `wrap/hvcc/` adapts
+it to `ts_module_t`, so it builds for the same targets and passes the same
+checks as an integer module:
+
+```sh
+pip install hvcc
+tools/hvcc-module.sh pdwave Pdwave   # regenerate modules/pdwave/hv
+make MODULE=pdwave host check strcheck
+
+tools/hvcc-module.sh pdnote Pdnote   # a patch that uses notein
+make MODULE=pdnote host check strcheck
+```
+
+The patch declares its knobs with `@hv_param`; `config.h` and `hv_ids.h` list
+them for the framework and the shim.  The generated tree is checked in, so a
+build needs neither Python nor hvcc.
+
+`pdwave` takes note pitch on a plain `ts_freq` receiver (hertz) and uses its
+`tune` knob as a multiplier.  `pdnote` uses Pd's own `notein` instead: the shim
+maps note-on/note-off to hvcc's fixed `__hv_notein` receiver, so the patch gets
+`[pitch, velocity, channel]` and needs no `ts_freq`.  A receiver must be either
+the note source or a knob, not both; `hvcc-module.sh` prints the plain
+receivers, including `__hv_notein`, to put in `hv_ids.h`.
+
+`build/<name>/host/<name>.synthmodule` is the desktop file (x86-64).  The
+drumlogue's `tshost_drumlogue` silently leaves out any file its ARM ELF loader
+cannot open, which includes that one.  Build the version for the instrument
+with `make MODULE=pdwave armhf`, or, on a host without an ARM C++ cross
+compiler:
+
+```sh
+bash logue/build-armhf-module.sh pdwave
+```
+
+That writes `build/pdwave/armhf/pdwave.synthmodule`, which goes in the
+drumlogue's userfs `Programs/` directory beside `tshost.drmlgunit`.  hvcc
+modules link with `-Wl,-Bsymbolic` and supply `raise()` so the C++ link leaves
+only `R_ARM_RELATIVE` relocations, which is all that loader applies.
+
+An hvcc module is float inside and single-instance, and the ABI has no audio
+input.  Those are deliberate trade-offs of this engine rather than properties
+of the framework; `wrap/hvcc/README.md` has the full list.
 
 ## Offline use
 
@@ -363,12 +418,14 @@ The loader (`logue/host/ts_elf.c`) maps the module itself instead of calling
 `dlopen`, whose presence on the device is not proven.  A module needs no
 symbols and no library references, so the loader only has to copy its
 `PT_LOAD` segments, apply `R_ARM_RELATIVE` fixups, flush the instruction cache
-and look up `ts_module` through `DT_GNU_HASH`.  Any other relocation type is
-refused rather than guessed at.
+and look up `ts_module` through `DT_HASH` or `DT_GNU_HASH`.  Another
+relocation type in `.rel.dyn` is refused rather than guessed at, which is why
+an hvcc module links with `-Wl,-Bsymbolic` and defines `raise()`.
 
 ```sh
 bash logue/build-drumlogue.sh      # bin/tshost.drmlgunit (SDK Docker image)
 bash logue/build-microkorg2.sh     # bin/tshost.mk2unit
+bash logue/build-armhf-module.sh pdwave   # build/pdwave/armhf/*.synthmodule
 bash logue/test/run.sh             # both, under qemu-arm, against real modules
 ```
 

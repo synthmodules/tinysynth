@@ -31,9 +31,12 @@ V1TEST_MODULE ?= tiny
 V1TEST_CFLAGS = $(CFLAGS) -Iinclude -Imodules/$(V1TEST_MODULE) -Iwrap/v1 -Itest/v1
 
 CC            ?= cc
+CXX           ?= c++
 CROSS_COMPILE ?=
 ARMHF_CC      ?= $(CROSS_COMPILE)arm-linux-gnueabihf-gcc
+ARMHF_CXX     ?= $(CROSS_COMPILE)arm-linux-gnueabihf-g++
 A64_CC        ?= $(CROSS_COMPILE)aarch64-linux-gnu-gcc
+A64_CXX       ?= $(CROSS_COMPILE)aarch64-linux-gnu-g++
 
 CFLAGS   ?= -O2 -std=c99 -Wall -Wextra
 PIC      ?= -fPIC
@@ -47,6 +50,12 @@ ARMHF_FLAGS := -march=armv7-a -mtune=cortex-a7 -marm \
 # headers compile them; -lgcc only provides 64-bit helpers on 32-bit ARM.
 MODFLAGS   := $(CFLAGS) $(PIC) -fvisibility=hidden -ffreestanding
 MODLDFLAGS := -shared -nostdlib -Wl,--as-needed
+
+# A C++ module would otherwise route its own operator delete (and libgcc's
+# __aeabi_idiv0 -> raise) through the PLT.  The drumlogue host unit's ELF
+# loader applies only R_ARM_RELATIVE, so bind the module's own definitions at
+# link time and leave no JUMP_SLOT or GLOB_DAT behind.
+HV_LDFLAGS := $(MODLDFLAGS) -Wl,-Bsymbolic
 INCFLAGS   := -Iinclude -I$(MODDIR)
 
 OUT       := $(BUILD)/$(MODULE)
@@ -54,10 +63,53 @@ HOST_DIR  := $(OUT)/host
 ARMHF_DIR := $(OUT)/armhf
 A64_DIR   := $(OUT)/aarch64
 
+# An hvcc module is a Pure Data patch: patch.pd, hv_ids.h and the hvcc output
+# in hv/.  Its core is C++ (hvcc's C target generates a C++ context), so it is
+# built as objects and linked with the C++ driver.  A hand-written module keeps
+# the one-command path below.
+HVCC   := $(if $(wildcard $(MODDIR)/hv_ids.h),1,0)
+HV_DIR := $(MODDIR)/hv
+HV_CSRC   := $(wildcard $(HV_DIR)/*.c) wrap/hvcc/ts_hv_arena.c \
+             wrap/hvcc/ts_hv_module.c
+HV_CXXSRC := $(wildcard $(HV_DIR)/*.cpp) wrap/hvcc/ts_hv_bridge.cpp \
+             wrap/hvcc/ts_hv_stubs.cpp
+# The libc replacements are only for the -nostdlib module; a host-side test
+# links the arena and the generated tree against the host's own libc, so its
+# printf and malloc keep working.
+HV_HDRS   := $(wildcard $(HV_DIR)/*.h) $(wildcard $(HV_DIR)/*.hpp) \
+             $(wildcard wrap/hvcc/*.h) \
+             $(wildcard wrap/hvcc/freestanding/*.h)
+# $(1) is the per-architecture output directory.
+hv_objs = $(addprefix $(1)/hv/, \
+            $(addsuffix .o,$(notdir $(basename $(HV_CSRC) $(HV_CXXSRC)))))
+
 MODSRC  := $(MODDIR)/module.c
 MODTEST := $(wildcard $(MODDIR)/test.c)
-HDRS    := $(wildcard include/*.h) $(MODDIR)/config.h
+HDRS    := $(wildcard include/*.h) $(MODDIR)/config.h \
+           $(if $(filter 1,$(HVCC)),$(HV_HDRS))
 TESTDEF := $(if $(MODTEST),-DTS_HAVE_MODULE_TEST)
+
+ifeq ($(HVCC),1)
+# The shim and every generated translation unit see hvcc's expected platform
+# macros and, through -isystem, the shadow headers in wrap/hvcc/freestanding
+# instead of libc.  The generated tree is C++ for the context and C for the
+# signal objects; both are compiled with the same include path.
+HV_INC      := $(INCFLAGS) -I$(HV_DIR) -Iwrap/hvcc \
+               -isystem wrap/hvcc/freestanding \
+               -include wrap/hvcc/ts_hv_prelude.h
+HV_CFLAGS   := $(MODFLAGS) $(HV_INC) -fno-builtin -fno-stack-protector \
+               -Wno-unused-parameter -Wno-implicit-fallthrough
+HV_CXXFLAGS := $(filter-out -std=%,$(MODFLAGS)) $(HV_INC) \
+               -fno-stack-protector -fno-exceptions -fno-rtti \
+               -fno-threadsafe-statics -fno-use-cxa-atexit \
+               -Wno-unused-parameter -Wno-implicit-fallthrough
+HOST_HVOBJS  := $(call hv_objs,$(HOST_DIR))
+ARMHF_HVOBJS := $(call hv_objs,$(ARMHF_DIR))
+A64_HVOBJS   := $(call hv_objs,$(A64_DIR))
+HOST_HVOBJS_MOD  := $(HOST_HVOBJS) $(HOST_DIR)/hv/ts_hv_libc.o
+ARMHF_HVOBJS_MOD := $(ARMHF_HVOBJS) $(ARMHF_DIR)/hv/ts_hv_libc.o
+A64_HVOBJS_MOD   := $(A64_HVOBJS) $(A64_DIR)/hv/ts_hv_libc.o
+endif
 
 .PHONY: all host check strcheck adapter armhf aarch64 drumlogue mk2 dist list new clean
 .PHONY: check-module v1 v1test
@@ -116,26 +168,80 @@ $(MODDIR)/config.h:
 $(HOST_DIR) $(ARMHF_DIR) $(A64_DIR):
 	@mkdir -p $@
 
+$(HOST_DIR)/hv $(ARMHF_DIR)/hv $(A64_DIR)/hv:
+	@mkdir -p $@
+
 # --------------------------------------------------------------- native ----
 
+ifeq ($(HVCC),1)
+$(HOST_DIR)/hv/%.o: $(HV_DIR)/%.c $(HDRS) | $(HOST_DIR)/hv
+	$(CC) $(HV_CFLAGS) -c -o $@ $<
+
+$(HOST_DIR)/hv/%.o: wrap/hvcc/%.c $(HDRS) | $(HOST_DIR)/hv
+	$(CC) $(HV_CFLAGS) -c -o $@ $<
+
+$(HOST_DIR)/hv/%.o: $(HV_DIR)/%.cpp $(HDRS) | $(HOST_DIR)/hv
+	$(CXX) $(HV_CXXFLAGS) -c -o $@ $<
+
+$(HOST_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(HOST_DIR)/hv
+	$(CXX) $(HV_CXXFLAGS) -c -o $@ $<
+endif
+
+ifeq ($(HVCC),0)
 $(HOST_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(HOST_DIR)
 	$(CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc
+else
+$(HOST_DIR)/$(MODULE).synthmodule: $(HOST_HVOBJS_MOD) $(HDRS) | $(HOST_DIR)
+	$(CXX) $(HV_LDFLAGS) -o $@ $(HOST_HVOBJS_MOD) -lgcc
+endif
 
 $(HOST_DIR)/tshost: host/tshost.c include/tinysynth.h | $(HOST_DIR)
 	$(CC) $(CFLAGS) $(INCFLAGS) -o $@ $< -ldl -lm
 
+ifeq ($(HVCC),0)
 $(HOST_DIR)/ts_test: test/ts_test.c $(MODSRC) $(MODTEST) $(HDRS) | $(HOST_DIR)
 	$(CC) $(CFLAGS) $(TESTDEF) $(INCFLAGS) -o $@ test/ts_test.c $(MODSRC) $(MODTEST)
+else
+$(HOST_DIR)/ts_test.o: test/ts_test.c $(HDRS) | $(HOST_DIR)
+	$(CC) $(CFLAGS) $(TESTDEF) $(INCFLAGS) -c -o $@ $<
 
+$(HOST_DIR)/ts_test: $(HOST_DIR)/ts_test.o $(HOST_HVOBJS) | $(HOST_DIR)
+	$(CXX) -o $@ $(HOST_DIR)/ts_test.o $(HOST_HVOBJS)
+endif
+
+ifeq ($(HVCC),0)
 $(HOST_DIR)/dlstr_test: test/wrap_str_test.c wrap/drumlogue/unit.c $(MODSRC) \
                         $(HDRS) wrap/logue/drumlogue_unit.h | $(HOST_DIR)
 	$(CC) $(CFLAGS) -DTS_NO_EXPORT $(INCFLAGS) -Iwrap/logue -o $@ \
 	    test/wrap_str_test.c wrap/drumlogue/unit.c $(MODSRC)
+else
+$(HOST_DIR)/dlstr_test: test/wrap_str_test.c wrap/drumlogue/unit.c \
+                        $(HOST_HVOBJS) $(HDRS) wrap/logue/drumlogue_unit.h \
+                        | $(HOST_DIR)
+	$(CC) $(CFLAGS) -DTS_NO_EXPORT $(INCFLAGS) -Iwrap/logue -c -o \
+	    $(HOST_DIR)/dlstr_test.o test/wrap_str_test.c
+	$(CC) $(CFLAGS) -DTS_NO_EXPORT $(INCFLAGS) -Iwrap/logue -c -o \
+	    $(HOST_DIR)/dlstr_unit.o wrap/drumlogue/unit.c
+	$(CXX) -o $@ $(HOST_DIR)/dlstr_test.o $(HOST_DIR)/dlstr_unit.o \
+	    $(HOST_HVOBJS)
+endif
 
+ifeq ($(HVCC),0)
 $(HOST_DIR)/mk2str_test: test/wrap_str_test.c wrap/microkorg2/unit.c $(MODSRC) \
                          $(HDRS) wrap/logue/microkorg2_unit.h | $(HOST_DIR)
 	$(CC) $(CFLAGS) -DTS_NO_EXPORT -DTS_WRAP_MK2 $(INCFLAGS) -Iwrap/logue \
 	    -o $@ test/wrap_str_test.c wrap/microkorg2/unit.c $(MODSRC)
+else
+$(HOST_DIR)/mk2str_test: test/wrap_str_test.c wrap/microkorg2/unit.c \
+                         $(HOST_HVOBJS) $(HDRS) wrap/logue/microkorg2_unit.h \
+                         | $(HOST_DIR)
+	$(CC) $(CFLAGS) -DTS_NO_EXPORT -DTS_WRAP_MK2 $(INCFLAGS) -Iwrap/logue \
+	    -c -o $(HOST_DIR)/mk2str_test.o test/wrap_str_test.c
+	$(CC) $(CFLAGS) -DTS_NO_EXPORT -DTS_WRAP_MK2 $(INCFLAGS) -Iwrap/logue \
+	    -c -o $(HOST_DIR)/mk2str_unit.o wrap/microkorg2/unit.c
+	$(CXX) -o $@ $(HOST_DIR)/mk2str_test.o $(HOST_DIR)/mk2str_unit.o \
+	    $(HOST_HVOBJS)
+endif
 
 # The v1 wrapper is compiled against the SDK's <userosc.h> on a device;
 # test/v1/userosc.h stands in for it at the SDK's values, so the wrapper itself
@@ -154,26 +260,86 @@ $(HOST_DIR)/ts_adapter.o: wrap/generic/ts_adapter.c wrap/generic/ts_adapter.h \
 
 # ---------------------------------------------------------------- armhf ----
 
+ifeq ($(HVCC),1)
+$(ARMHF_DIR)/hv/%.o: $(HV_DIR)/%.c $(HDRS) | $(ARMHF_DIR)/hv
+	$(ARMHF_CC) $(HV_CFLAGS) $(ARMHF_FLAGS) -c -o $@ $<
+
+$(ARMHF_DIR)/hv/%.o: wrap/hvcc/%.c $(HDRS) | $(ARMHF_DIR)/hv
+	$(ARMHF_CC) $(HV_CFLAGS) $(ARMHF_FLAGS) -c -o $@ $<
+
+$(ARMHF_DIR)/hv/%.o: $(HV_DIR)/%.cpp $(HDRS) | $(ARMHF_DIR)/hv
+	$(ARMHF_CXX) $(HV_CXXFLAGS) $(ARMHF_FLAGS) -c -o $@ $<
+
+$(ARMHF_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(ARMHF_DIR)/hv
+	$(ARMHF_CXX) $(HV_CXXFLAGS) $(ARMHF_FLAGS) -c -o $@ $<
+endif
+
+ifeq ($(HVCC),0)
 $(ARMHF_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(ARMHF_DIR)
 	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) $(MODLDFLAGS) \
 	    -o $@ $(MODSRC) -lgcc
+else
+$(ARMHF_DIR)/$(MODULE).synthmodule: $(ARMHF_HVOBJS_MOD) $(HDRS) | $(ARMHF_DIR)
+	$(ARMHF_CXX) $(HV_LDFLAGS) $(ARMHF_FLAGS) -o $@ \
+	    $(ARMHF_HVOBJS_MOD) -lgcc
+endif
 
 $(ARMHF_DIR)/tshost: host/tshost.c include/tinysynth.h | $(ARMHF_DIR)
 	$(ARMHF_CC) $(CFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) -o $@ $< -ldl -lm
 
+ifeq ($(HVCC),0)
 $(ARMHF_DIR)/$(MODULE).drmlgunit: wrap/drumlogue/unit.c $(MODSRC) $(HDRS) \
                                   wrap/logue/drumlogue_unit.h | $(ARMHF_DIR)
 	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT \
 	    $(INCFLAGS) -Iwrap/logue $(MODLDFLAGS) -o $@ \
 	    wrap/drumlogue/unit.c $(MODSRC) -lgcc
+else
+$(ARMHF_DIR)/$(MODULE).drmlgunit: wrap/drumlogue/unit.c $(ARMHF_HVOBJS_MOD) \
+                                  $(HDRS) wrap/logue/drumlogue_unit.h \
+                                  | $(ARMHF_DIR)
+	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT $(INCFLAGS) \
+	    -Iwrap/logue -c -o $(ARMHF_DIR)/drumlogue_unit.o \
+	    wrap/drumlogue/unit.c
+	$(ARMHF_CXX) $(HV_LDFLAGS) $(ARMHF_FLAGS) -o $@ \
+	    $(ARMHF_DIR)/drumlogue_unit.o $(ARMHF_HVOBJS_MOD) -lgcc
+endif
 
+ifeq ($(HVCC),0)
 $(ARMHF_DIR)/$(MODULE).mk2unit: wrap/microkorg2/unit.c $(MODSRC) $(HDRS) \
                                 wrap/logue/microkorg2_unit.h | $(ARMHF_DIR)
 	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT \
 	    $(INCFLAGS) -Iwrap/logue $(MODLDFLAGS) -o $@ \
 	    wrap/microkorg2/unit.c $(MODSRC) -lgcc
+else
+$(ARMHF_DIR)/$(MODULE).mk2unit: wrap/microkorg2/unit.c $(ARMHF_HVOBJS_MOD) \
+                                $(HDRS) wrap/logue/microkorg2_unit.h \
+                                | $(ARMHF_DIR)
+	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT $(INCFLAGS) \
+	    -Iwrap/logue -c -o $(ARMHF_DIR)/mk2unit.o wrap/microkorg2/unit.c
+	$(ARMHF_CXX) $(HV_LDFLAGS) $(ARMHF_FLAGS) -o $@ \
+	    $(ARMHF_DIR)/mk2unit.o $(ARMHF_HVOBJS_MOD) -lgcc
+endif
 
 # -------------------------------------------------------------- aarch64 ----
 
+ifeq ($(HVCC),1)
+$(A64_DIR)/hv/%.o: $(HV_DIR)/%.c $(HDRS) | $(A64_DIR)/hv
+	$(A64_CC) $(HV_CFLAGS) -c -o $@ $<
+
+$(A64_DIR)/hv/%.o: wrap/hvcc/%.c $(HDRS) | $(A64_DIR)/hv
+	$(A64_CC) $(HV_CFLAGS) -c -o $@ $<
+
+$(A64_DIR)/hv/%.o: $(HV_DIR)/%.cpp $(HDRS) | $(A64_DIR)/hv
+	$(A64_CXX) $(HV_CXXFLAGS) -c -o $@ $<
+
+$(A64_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(A64_DIR)/hv
+	$(A64_CXX) $(HV_CXXFLAGS) -c -o $@ $<
+endif
+
+ifeq ($(HVCC),0)
 $(A64_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(A64_DIR)
 	$(A64_CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc
+else
+$(A64_DIR)/$(MODULE).synthmodule: $(A64_HVOBJS_MOD) $(HDRS) | $(A64_DIR)
+	$(A64_CXX) $(HV_LDFLAGS) -o $@ $(A64_HVOBJS_MOD) -lgcc
+endif

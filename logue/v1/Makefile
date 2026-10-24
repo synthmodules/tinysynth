@@ -97,10 +97,16 @@ DLIBS := -lm
 DADEFS := -D$(MCU_MODEL) -DCORTEX_USE_FPU=TRUE -DARM_MATH_CM4
 DDEFS := -D$(MCU_MODEL) -DCORTEX_USE_FPU=TRUE -DARM_MATH_CM4 -D__FPU_PRESENT
 
-COPT := -std=c11 -mstructure-size-boundary=8
-CXXOPT := -std=c++11 -fno-rtti -fno-exceptions -fno-non-call-exceptions
+COPT := -std=c11 -mstructure-size-boundary=8 $(UCOPT)
+CXXOPT := -std=c++11 -fno-rtti -fno-exceptions -fno-non-call-exceptions $(UCXXOPT)
 
 LDOPT := -Xlinker --just-symbols=$(LDDIR)/osc_api.syms
+
+# An hvcc module is C++: bind its own operator delete and libgcc's raise at
+# link time instead of leaving PLT entries a firmware loader may not apply.
+ifneq ($(HVCC),)
+LDOPT += -Wl,-Bsymbolic
+endif
 
 CWARN := -W -Wall -Wextra
 CXXWARN :=

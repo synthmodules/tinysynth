@@ -29,14 +29,38 @@ PROJECT ?= $(MODULE)
 
 # The wrapper first, then the module.  $(CSRC) puts the SDK's _unit.c (the hook
 # table and _entry) in front of both.
+#
+# An hvcc module has no module.c: patch.pd was compiled to hv/ and the generic
+# shim adapts it.  The SDK Makefile already compiles .cpp, so the generated
+# context goes in UCXXSRC; the stubs keep libstdc++ out of the link.  The
+# shadow headers in wrap/hvcc/freestanding stand in for libc's, which matters
+# more here than on the small-integer modules: the v1 link has only -lm.
 UCSRC  = /ts/wrap/v1/unit.c
-UCSRC += /ts/modules/$(MODULE)/module.c
-
 UINCDIR  = /ts/include
 UINCDIR += /ts/wrap/v1
 UINCDIR += /ts/modules/$(MODULE)
 
 UDEFS =
+
+HVCC := $(wildcard /ts/modules/$(MODULE)/hv_ids.h)
+ifneq ($(HVCC),)
+UCSRC  += /ts/wrap/hvcc/ts_hv_module.c
+UCSRC  += /ts/wrap/hvcc/ts_hv_arena.c
+UCSRC  += /ts/wrap/hvcc/ts_hv_libc.c
+UCSRC  += $(wildcard /ts/modules/$(MODULE)/hv/*.c)
+UCXXSRC += $(wildcard /ts/modules/$(MODULE)/hv/*.cpp)
+UCXXSRC += /ts/wrap/hvcc/ts_hv_bridge.cpp
+UCXXSRC += /ts/wrap/hvcc/ts_hv_stubs.cpp
+UINCDIR += /ts/modules/$(MODULE)/hv
+UINCDIR += /ts/wrap/hvcc
+UINCDIR += /ts/wrap/hvcc/freestanding
+UDEFS   += -DHV_SIMD_NONE=1 -DHV_SIMD_NEON=0 -DHV_SIMD_SSE=0 \
+           -DHV_SIMD_AVX=0 -DHV_BARE_METAL=1 -DNDEBUG
+UCOPT   += -fno-builtin -fno-stack-protector
+UCXXOPT += -fno-threadsafe-statics -fno-use-cxa-atexit
+else
+UCSRC  += /ts/modules/$(MODULE)/module.c
+endif
 
 ULIB  = -lm
 
