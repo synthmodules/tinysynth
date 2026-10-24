@@ -1,7 +1,11 @@
 /*
- * ts_test.c - native checks for the tinysynth core.
+ * test/ts_test.c - generic checks every tinysynth module must pass.
  *
- * Build: make check
+ * Build: make check [MODULE=<name>]
+ *
+ * A module may add modules/<name>/test.c defining
+ *     int ts_module_test(const ts_module_t *m, void *inst);
+ * The Makefile compiles it in and adds its failure count.
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
@@ -10,8 +14,13 @@
 
 #include "tinysynth.h"
 
+#ifdef TS_HAVE_MODULE_TEST
+int ts_module_test(const ts_module_t *m, void *inst);
+#endif
+
 static const ts_module_t *g_mod;
 static void              *g_inst;
+static ts_q15_t           g_buf[TS_MAX_FRAMES];
 static int                failures;
 
 static void check(int ok, const char *what) {
@@ -21,23 +30,35 @@ static void check(int ok, const char *what) {
     }
 }
 
-static uint32_t render(int16_t *out, uint32_t frames) {
+static uint32_t render_block(void) {
     uint32_t i, peak = 0;
-    g_mod->render(g_inst, out, frames);
-    for (i = 0; i < frames; i++) {
-        int32_t a = out[i] < 0 ? -out[i] : out[i];
+    g_mod->render(g_inst, g_buf, TS_MAX_FRAMES);
+    for (i = 0; i < TS_MAX_FRAMES; i++) {
+        int32_t a = g_buf[i] < 0 ? -g_buf[i] : g_buf[i];
         if ((uint32_t)a > peak) peak = (uint32_t)a;
     }
     return peak;
 }
 
+static int render_until_silent(uint32_t max_blocks) {
+    uint32_t i;
+    for (i = 0; i < max_blocks; i++)
+        if (render_block() == 0) return 1;
+    return 0;
+}
+
+static void push_defaults(void) {
+    uint8_t i;
+    for (i = 0; i < g_mod->num_params; i++)
+        g_mod->set_param(g_inst, i, g_mod->params[i].init);
+}
+
 int main(void) {
     const ts_module_t *m = ts_module();
     static uint8_t mem[TS_MAX_INSTANCE_BYTES];
-    static int16_t buf[2048];
     ts_desc_t desc;
     ts_desc_t bad;
-    uint8_t i;
+    uint8_t i, voice;
     int j;
 
     check(m != 0, "module entry");
@@ -46,18 +67,28 @@ int main(void) {
     g_inst = mem;
 
     check(m->abi_version == TS_ABI_VERSION, "abi version");
+    check(TS_ABI_OK(m->abi_version), "abi compatible");
     check(m->struct_size >= sizeof(ts_module_t), "vtable size");
-    check(m->num_params == TS_MAX_PARAMS, "num params");
-    check(m->num_params <= TS_MAX_PARAMS, "param limit");
-    check(m->max_voices == TS_MAX_VOICES, "voice count");
-    check(m->instance_size <= TS_MAX_INSTANCE_BYTES, "instance fits");
+    check(m->name && m->name[0], "module name");
     check(m->params != 0, "param table");
+    check(m->num_params <= TS_MAX_PARAMS, "param limit");
+    check(m->max_voices >= 1 && m->max_voices <= TS_MAX_VOICES, "voice count");
+    check(m->instance_size <= TS_MAX_INSTANCE_BYTES, "instance fits");
+    check(m->max_frames == TS_MAX_FRAMES, "frame limit");
+
+    check(m->init && m->reset && m->render && m->render_voice, "core callbacks");
+    check(m->set_param && m->get_param, "param callbacks");
+    check(m->note_on && m->note_off && m->all_notes_off, "note callbacks");
+    check(m->voice_on && m->voice_off && m->voice_pitch, "voice callbacks");
+    check(m->pitch_bend && m->channel_pressure && m->aftertouch, "midi callbacks");
+    check(m->gate_on && m->gate_off && m->set_tempo, "gate callbacks");
+    check(m->set_env_bypass != 0, "envelope bypass");
 
     for (i = 0; i < m->num_params; i++) {
         check(m->params[i].name && m->params[i].name[0], "param name");
+        check(m->params[i].min < m->params[i].max, "param min < max");
         check(m->params[i].min <= m->params[i].init, "param min <= init");
         check(m->params[i].init <= m->params[i].max, "param init <= max");
-        check(m->params[i].min <= m->params[i].max, "param min <= max");
     }
 
     desc.samplerate = 48000;
@@ -73,81 +104,65 @@ int main(void) {
     check(m->init(mem, &bad) != 0, "reject 4 kHz");
 
     check(m->init(mem, &desc) == 0, "re-init 48 kHz");
-    for (i = 0; i < m->num_params; i++) {
-        m->set_param(mem, i, m->params[i].init);
+    push_defaults();
+    for (i = 0; i < m->num_params; i++)
         check(m->get_param(mem, i) == m->params[i].init, "default read-back");
-    }
 
-    check(render(buf, 256) == 0, "silence before note");
+    check(render_block() == 0, "silence before note");
 
     m->reset(mem);
     m->note_on(mem, 60, 100);
-    check(render(buf, 1024) > 1000, "note on is audible");
-
+    check(render_block() > 100, "note on is audible");
     m->note_off(mem, 60);
-    for (j = 0; j < 20; j++) render(buf, 2048);
-    check(render(buf, 256) == 0, "release reaches silence");
+    check(render_until_silent(4096), "release reaches silence");
 
-    /* Every parameter at both ends must stay bounded. */
+    /* Every parameter at both ends must stay bounded and not hang. */
     for (i = 0; i < m->num_params; i++) {
         m->set_param(mem, i, m->params[i].min);
         m->note_on(mem, 48, 127);
-        render(buf, 512);
+        for (j = 0; j < 4; j++) render_block();
         m->set_param(mem, i, m->params[i].max);
-        render(buf, 512);
+        for (j = 0; j < 4; j++) render_block();
         m->all_notes_off(mem);
-        for (j = 0; j < 4; j++) render(buf, 2048);
+        m->reset(mem);
         m->set_param(mem, i, m->params[i].init);
     }
 
-    /* A 4 s attack must really take seconds.  A Q15 envelope step would floor
-     * to 1 and finish in ~0.68 s at 48 kHz. */
-    m->reset(mem);
-    m->set_param(mem, 3, 127);   /* ATTACK  */
-    m->set_param(mem, 5, 127);   /* SUSTAIN */
-    m->set_param(mem, 8, 127);   /* LEVEL   */
+    /* reset() drops sounding notes. */
     m->note_on(mem, 60, 127);
-    {
-        uint32_t early = 0, late;
-        for (j = 0; j < 46; j++) {                 /* ~0.98 s */
-            uint32_t p = render(buf, 1024);
-            if (p > early) early = p;
-        }
-        for (j = 0; j < 190; j++) render(buf, 1024);  /* past 5 s */
-        late = render(buf, 1024);
-        check(late > early * 2, "long attack still rising after 1 s");
-    }
-    m->set_param(mem, 3, m->params[3].init);
-    m->set_param(mem, 5, m->params[5].init);
-    m->set_param(mem, 8, m->params[8].init);
-
-    /* All four waveforms. */
-    for (i = 0; i < 4; i++) {
-        m->reset(mem);
-        m->set_param(mem, 0, i);
-        m->note_on(mem, 72, 127);
-        check(render(buf, 512) > 100, "waveform audible");
-        m->note_off(mem, 72);
-    }
+    render_block();
+    m->reset(mem);
+    check(render_block() == 0, "reset silences voices");
 
     /* Per-voice API used by oscillator-slot wrappers. */
     m->reset(mem);
     m->set_env_bypass(mem, 1);
-    m->voice_on(mem, 3, 60, 127);
-    m->voice_pitch(mem, 3, 60u << 16);
-    check(render(buf, 512) > 100, "voice render audible");
-    m->voice_off(mem, 3);
-    check(render(buf, 256) == 0, "bypass voice off is silent");
+    voice = m->max_voices > 3 ? 3 : (uint8_t)(m->max_voices - 1);
+    m->voice_on(mem, voice, 60, 127);
+    m->voice_pitch(mem, voice, 60u << 16);
+    m->render_voice(mem, voice, g_buf, TS_MAX_FRAMES, 1);
+    {
+        uint32_t peak = 0, k;
+        for (k = 0; k < TS_MAX_FRAMES; k++) {
+            int32_t a = g_buf[k] < 0 ? -g_buf[k] : g_buf[k];
+            if ((uint32_t)a > peak) peak = (uint32_t)a;
+        }
+        check(peak > 100, "voice render audible");
+    }
+    m->voice_off(mem, voice);
+    m->render_voice(mem, voice, g_buf, TS_MAX_FRAMES, 1);
+    {
+        int silent = 1;
+        uint32_t k;
+        for (k = 0; k < TS_MAX_FRAMES; k++)
+            if (g_buf[k] != 0) silent = 0;
+        check(silent, "bypass voice off is silent");
+    }
     m->set_env_bypass(mem, 0);
 
-    /* Bend must not break rendering. */
-    m->reset(mem);
-    m->note_on(mem, 60, 100);
-    m->pitch_bend(mem, 0);
-    check(render(buf, 512) > 100, "bend down audible");
-    m->pitch_bend(mem, 16383);
-    check(render(buf, 512) > 100, "bend up audible");
-    m->all_notes_off(mem);
+#ifdef TS_HAVE_MODULE_TEST
+    failures += ts_module_test(m, mem);
+#endif
 
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);

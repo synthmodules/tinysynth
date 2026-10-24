@@ -1,4 +1,4 @@
-/* Generated fixed-point tables.  Include only from tinysynth.c. */
+/* Generated fixed-point tables.  Include through ts_dsp.h. */
 #ifndef TS_TABLES_H
 #define TS_TABLES_H
 

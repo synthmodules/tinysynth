@@ -1,19 +1,23 @@
-# tinysynth - portable integer synth core.
+# tinysynth - a framework for small integer synth modules.
 #
-#   make            native host + tests
-#   make armhf      build/armhf/tiny.synthmodule   (32-bit armhf)
-#   make aarch64    build/aarch64/tiny.synthmodule (64-bit arm)
-#   make drumlogue  build/armhf/tiny.drmlgunit
-#   make mk2        build/armhf/tiny.mk2unit
-#   make dist       everything that the installed toolchains allow
+#   make MODULE=tiny            native host + checks
+#   make check MODULE=tiny      run the checks
+#   make new NAME=fmbass        scaffold modules/fmbass from modules/template
+#   make list                   show the modules
+#   make armhf MODULE=tiny      build/tiny/armhf/tiny.synthmodule
+#   make aarch64 MODULE=tiny    build/tiny/aarch64/tiny.synthmodule
+#   make drumlogue MODULE=tiny  build/tiny/armhf/tiny.drmlgunit
+#   make mk2 MODULE=tiny        build/tiny/armhf/tiny.mk2unit
+#   make dist MODULE=tiny       everything the installed toolchains allow
 #
-# Cross compilers are overridable.  CROSS_COMPILE is a directory prefix, so the
-# default names below stay intact:
-#   make armhf CROSS_COMPILE=/opt/cross/bin/
-# or name the compilers directly:
-#   make armhf ARMHF_CC=/opt/cross/bin/arm-linux-gnueabihf-gcc
+# CROSS_COMPILE is a directory prefix, so the default compiler names stay
+# intact:  make armhf CROSS_COMPILE=/opt/cross/bin/
+# or name them directly:  make armhf ARMHF_CC=/opt/cross/bin/arm-linux-gnueabihf-gcc
 #
 # MIT License.  Copyright (c) 2026 Gerard Braad.
+
+MODULE ?= tiny
+MODDIR := modules/$(MODULE)
 
 CC            ?= cc
 CROSS_COMPILE ?=
@@ -27,82 +31,102 @@ BUILD    ?= build
 ARMHF_FLAGS := -march=armv7-a -mtune=cortex-a7 -marm \
                -mfloat-abi=hard -mfpu=neon-vfpv4
 
-# The core uses no libc, so build modules freestanding.  This also lets a cross
-# toolchain without libc headers produce a module; -lgcc covers 64-bit helper
-# calls on 32-bit ARM.
+# Modules are freestanding: no libc, no DT_NEEDED, so a device's glibc version
+# cannot matter.  -ffreestanding also lets a cross toolchain without libc
+# headers compile them; -lgcc only provides 64-bit helpers on 32-bit ARM.
 MODFLAGS   := $(CFLAGS) $(PIC) -fvisibility=hidden -ffreestanding
 MODLDFLAGS := -shared -nostdlib -Wl,--as-needed
-INCFLAGS   := -Iinclude
+INCFLAGS   := -Iinclude -I$(MODDIR)
 
-HOST_DIR  = $(BUILD)/host
-ARMHF_DIR = $(BUILD)/armhf
-A64_DIR   = $(BUILD)/aarch64
+OUT       := $(BUILD)/$(MODULE)
+HOST_DIR  := $(OUT)/host
+ARMHF_DIR := $(OUT)/armhf
+A64_DIR   := $(OUT)/aarch64
 
-CORE    = src/tinysynth.c
-HOST    = host/tshost.c
-TEST    = test/ts_test.c
-ADAPTER = wrap/generic/ts_adapter.c
-DL      = wrap/drumlogue/unit.c
-MK2     = wrap/microkorg2/unit.c
+MODSRC  := $(MODDIR)/module.c
+MODTEST := $(wildcard $(MODDIR)/test.c)
+HDRS    := $(wildcard include/*.h) $(MODDIR)/config.h
+TESTDEF := $(if $(MODTEST),-DTS_HAVE_MODULE_TEST)
 
-.PHONY: all host check adapter armhf aarch64 drumlogue mk2 dist clean
+.PHONY: all host check adapter armhf aarch64 drumlogue mk2 dist list new clean
+.PHONY: check-module
 
 all: host check adapter
 
-host: $(HOST_DIR)/tshost $(HOST_DIR)/tiny.synthmodule
+host: check-module $(HOST_DIR)/tshost $(HOST_DIR)/$(MODULE).synthmodule
 
-$(HOST_DIR):
-	@mkdir -p $@
-$(ARMHF_DIR):
-	@mkdir -p $@
-$(A64_DIR):
-	@mkdir -p $@
-
-$(HOST_DIR)/tiny.synthmodule: $(CORE) src/ts_tables.h include/tinysynth.h | $(HOST_DIR)
-	$(CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(CORE) -lgcc
-
-$(HOST_DIR)/tshost: $(HOST) include/tinysynth.h | $(HOST_DIR)
-	$(CC) $(CFLAGS) $(INCFLAGS) -o $@ $(HOST) -ldl -lm
-
-$(HOST_DIR)/ts_test: $(TEST) $(CORE) src/ts_tables.h include/tinysynth.h | $(HOST_DIR)
-	$(CC) $(CFLAGS) -Isrc $(INCFLAGS) -o $@ $(TEST) $(CORE)
-
-$(HOST_DIR)/ts_adapter.o: $(ADAPTER) wrap/generic/ts_adapter.h include/tinysynth.h | $(HOST_DIR)
-	$(CC) $(CFLAGS) $(PIC) $(INCFLAGS) -c -o $@ $(ADAPTER)
-
-check: $(HOST_DIR)/ts_test
+check: check-module $(HOST_DIR)/ts_test
 	$(HOST_DIR)/ts_test
 
 adapter: $(HOST_DIR)/ts_adapter.o
 
-armhf: $(ARMHF_DIR)/tiny.synthmodule $(ARMHF_DIR)/tshost
+armhf: check-module $(ARMHF_DIR)/$(MODULE).synthmodule $(ARMHF_DIR)/tshost
 
-$(ARMHF_DIR)/tiny.synthmodule: $(CORE) src/ts_tables.h include/tinysynth.h | $(ARMHF_DIR)
-	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(CORE) -lgcc
+aarch64: check-module $(A64_DIR)/$(MODULE).synthmodule
 
-$(ARMHF_DIR)/tshost: $(HOST) include/tinysynth.h | $(ARMHF_DIR)
-	$(ARMHF_CC) $(CFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) -o $@ $(HOST) -ldl -lm
+drumlogue: check-module $(ARMHF_DIR)/$(MODULE).drmlgunit
 
-aarch64: $(A64_DIR)/tiny.synthmodule
-
-$(A64_DIR)/tiny.synthmodule: $(CORE) src/ts_tables.h include/tinysynth.h | $(A64_DIR)
-	$(A64_CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(CORE) -lgcc
-
-drumlogue: $(ARMHF_DIR)/tiny.drmlgunit
-
-$(ARMHF_DIR)/tiny.drmlgunit: $(DL) $(CORE) src/ts_tables.h include/tinysynth.h \
-                            wrap/logue/drumlogue_unit.h | $(ARMHF_DIR)
-	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT \
-	    $(INCFLAGS) -Iwrap/logue $(MODLDFLAGS) -o $@ $(DL) $(CORE) -lgcc
-
-mk2: $(ARMHF_DIR)/tiny.mk2unit
-
-$(ARMHF_DIR)/tiny.mk2unit: $(MK2) $(CORE) src/ts_tables.h include/tinysynth.h \
-                           wrap/logue/microkorg2_unit.h | $(ARMHF_DIR)
-	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT \
-	    $(INCFLAGS) -Iwrap/logue $(MODLDFLAGS) -o $@ $(MK2) $(CORE) -lgcc
+mk2: check-module $(ARMHF_DIR)/$(MODULE).mk2unit
 
 dist: host adapter armhf aarch64 drumlogue mk2
 
+check-module:
+	@test -f "$(MODDIR)/config.h" || \
+	    { echo "no module '$(MODULE)' in modules/" >&2; exit 1; }
+
+list:
+	@ls -1 modules
+
+new:
+	@test -n "$(NAME)" || { echo "usage: make new NAME=<name>" >&2; exit 1; }
+	bash tools/ts-new.sh "$(NAME)"
+
 clean:
 	rm -rf $(BUILD)
+
+$(MODDIR)/config.h:
+	@echo "no module '$(MODULE)' in modules/" >&2; exit 1
+
+$(HOST_DIR) $(ARMHF_DIR) $(A64_DIR):
+	@mkdir -p $@
+
+# --------------------------------------------------------------- native ----
+
+$(HOST_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(HOST_DIR)
+	$(CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc
+
+$(HOST_DIR)/tshost: host/tshost.c include/tinysynth.h | $(HOST_DIR)
+	$(CC) $(CFLAGS) $(INCFLAGS) -o $@ $< -ldl -lm
+
+$(HOST_DIR)/ts_test: test/ts_test.c $(MODSRC) $(MODTEST) $(HDRS) | $(HOST_DIR)
+	$(CC) $(CFLAGS) $(TESTDEF) $(INCFLAGS) -o $@ test/ts_test.c $(MODSRC) $(MODTEST)
+
+$(HOST_DIR)/ts_adapter.o: wrap/generic/ts_adapter.c wrap/generic/ts_adapter.h \
+                          include/tinysynth.h | $(HOST_DIR)
+	$(CC) $(CFLAGS) $(PIC) $(INCFLAGS) -c -o $@ $<
+
+# ---------------------------------------------------------------- armhf ----
+
+$(ARMHF_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(ARMHF_DIR)
+	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) $(MODLDFLAGS) \
+	    -o $@ $(MODSRC) -lgcc
+
+$(ARMHF_DIR)/tshost: host/tshost.c include/tinysynth.h | $(ARMHF_DIR)
+	$(ARMHF_CC) $(CFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) -o $@ $< -ldl -lm
+
+$(ARMHF_DIR)/$(MODULE).drmlgunit: wrap/drumlogue/unit.c $(MODSRC) $(HDRS) \
+                                  wrap/logue/drumlogue_unit.h | $(ARMHF_DIR)
+	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT \
+	    $(INCFLAGS) -Iwrap/logue $(MODLDFLAGS) -o $@ \
+	    wrap/drumlogue/unit.c $(MODSRC) -lgcc
+
+$(ARMHF_DIR)/$(MODULE).mk2unit: wrap/microkorg2/unit.c $(MODSRC) $(HDRS) \
+                                wrap/logue/microkorg2_unit.h | $(ARMHF_DIR)
+	$(ARMHF_CC) $(MODFLAGS) $(ARMHF_FLAGS) -DTS_NO_EXPORT \
+	    $(INCFLAGS) -Iwrap/logue $(MODLDFLAGS) -o $@ \
+	    wrap/microkorg2/unit.c $(MODSRC) -lgcc
+
+# -------------------------------------------------------------- aarch64 ----
+
+$(A64_DIR)/$(MODULE).synthmodule: $(MODSRC) $(HDRS) | $(A64_DIR)
+	$(A64_CC) $(MODFLAGS) $(INCFLAGS) $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc

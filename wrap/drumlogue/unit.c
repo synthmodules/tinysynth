@@ -1,13 +1,34 @@
 /*
- * wrap/drumlogue/unit.c - drumlogue synth wrapper around the tinysynth core.
+ * wrap/drumlogue/unit.c - drumlogue synth wrapper around any tinysynth module.
  *
- * Build: make drumlogue
- * Output: tiny.drmlgunit (32-bit armhf, no libc dependency).
+ * The parameter table and the unit name come from the module's config.h, so
+ * the wrapper does not change when a module does.
+ *
+ * Build: make drumlogue MODULE=<name>
+ * Output: build/armhf/<name>.drmlgunit (32-bit armhf, no libc dependency).
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
 #include "tinysynth.h"
+#include "config.h"
+#include "ts_config.h"
 #include "drumlogue_unit.h"
+
+/* The tinysynth PTYPE_* values are copied from the logue ABI, so a config's
+ * type can be used as a drumlogue type without a mapping table. */
+#define TS_DL_ROW_ONE(name, min, max, center, init, type) \
+    { (int16_t)(min), (int16_t)(max), (int16_t)(center), (int16_t)(init), \
+      (uint8_t)(type), 0, 0, 0, {#name} },
+
+#define TS_DL_NAME_CHECK(name, ...) \
+    typedef char ts_dl_name_##name[ \
+        (sizeof(#name) <= DL_PARAM_NAME_LEN + 1) ? 1 : -1];
+TS_MODULE_PARAMS(TS_DL_NAME_CHECK)
+
+typedef char ts_dl_count_check[
+    (TS_PARAM_COUNT <= (int)DL_MAX_PARAMS) ? 1 : -1];
+typedef char ts_dl_module_name_check[
+    (sizeof(TS_MODULE_NAME) <= DL_NAME_LEN + 1) ? 1 : -1];
 
 static uint8_t            s_mem[TS_MAX_INSTANCE_BYTES];
 static const ts_module_t *s_mod;
@@ -25,34 +46,12 @@ TS_UNIT_HEADER const unit_header_t unit_header = {
     .dev_id      = 0x0000u,
     .unit_id     = 0x0001u,
     .version     = 0x00010000u,
-    .name        = "Tiny",
+    .name        = TS_MODULE_NAME,
     .num_presets = 0,
-    .num_params  = 9,
+    .num_params  = TS_PARAM_COUNT,
     .params = {
-        { 0,   3,   0,   0, DL_PTYPE_ENUM, 0, 0, 0, {"WAVE"}    },
-        { 0, 127,  64,  96, DL_PTYPE_NONE, 0, 0, 0, {"CUTOFF"}  },
-        { 0, 127,   0,   0, DL_PTYPE_NONE, 0, 0, 0, {"RESON"}   },
-        { 0, 127,   0,   8, DL_PTYPE_NONE, 0, 0, 0, {"ATTACK"}  },
-        { 0, 127,   0,  40, DL_PTYPE_NONE, 0, 0, 0, {"DECAY"}   },
-        { 0, 127,   0, 100, DL_PTYPE_NONE, 0, 0, 0, {"SUSTAIN"} },
-        { 0, 127,   0,  32, DL_PTYPE_NONE, 0, 0, 0, {"RELEASE"} },
-        { 0, 127,   0,   0, DL_PTYPE_NONE, 0, 0, 0, {"DRIVE"}   },
-        { 0, 127,   0, 100, DL_PTYPE_NONE, 0, 0, 0, {"LEVEL"}   },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, DL_PTYPE_NONE, 0, 0, 0, {""} }
+        TS_MODULE_PARAMS(TS_DL_ROW_ONE)
+        /* Remaining slots stay zero: not every unit uses all 24. */
     }
 };
 
@@ -80,8 +79,9 @@ TS_UNIT_EXPORT int8_t unit_init(const unit_runtime_desc_t *desc) {
     d.output_channels = desc->output_channels;
 
     if (s_mod->init(s_inst, &d) != 0) return DL_ERR_MEMORY;
+    /* Push the module's own defaults.  An unpushed parameter reads as NaN. */
     for (i = 0; i < s_mod->num_params; i++)
-        s_mod->set_param(s_inst, i, unit_header.params[i].init);
+        s_mod->set_param(s_inst, i, s_mod->params[i].init);
     s_mod->set_env_bypass(s_inst, 0);
     s_ready = 1;
     return DL_ERR_NONE;
@@ -139,9 +139,7 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
 }
 
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
-    static const char *const waves[4] = {"Saw", "Square", "Tri", "Sine"};
-    if (id == 0 && value >= 0 && value < 4) return waves[value];
-    return 0;
+    return TS_PARAM_STR(id, value);
 }
 
 TS_UNIT_EXPORT const uint8_t *unit_get_param_bmp_value(uint8_t id, int32_t value) {

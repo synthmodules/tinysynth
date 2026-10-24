@@ -1,82 +1,133 @@
 # tinysynth
 
-A small integer synth core with thin platform wrappers.  One `.synthmodule`
-can be loaded like `dlsynth` on the desktop, linked into a drumlogue or
-microKORG2 unit, or compiled into a bare-metal / DSP build.
+A framework for small integer synth modules.  A module is one `config.h` plus
+one `module.c`; from that you get a `.synthmodule` that loads like `dlsynth`,
+a drumlogue unit, a microKORG2 oscillator unit, and a compile-in adapter for
+other hosts.
 
 - Q15 audio, integer phase, no float in the core.
-- No libc, no `malloc`, no globals the host has to find.
-- 8 voices, 9 parameters, one oscillator -> low-pass -> drive -> ADSR.
+- No libc, no `malloc`, no `DT_NEEDED`: a module is freestanding and does not
+  care which glibc the device has.
+- At most 9 parameters and 8 voices; names fit the smallest platform.
 - MIT.
 
-## Files
+## Start a module
+
+```sh
+make new NAME=fmbass
+$EDITOR modules/fmbass/config.h     # name, voices, parameters
+$EDITOR modules/fmbass/module.c     # the DSP
+make check MODULE=fmbass
+make MODULE=fmbass
+```
+
+`modules/template` is the scaffold; `modules/tiny` is a complete worked example
+(8 voices, oscillator -> filter -> drive -> ADSR).
+
+## Layout
 
 ```
 include/tinysynth.h        the loadable ABI (ts_module_t)
-src/tinysynth.c            reference synth, exports ts_module()
-src/ts_tables.h            generated sine and phase-increment tables
+include/ts_config.h        expands a module's config.h into declarations
+include/ts_dsp.h           optional integer DSP helpers (osc, SVF, ADSR, ...)
+include/ts_tables.h        sine and phase-increment tables
+modules/<name>/config.h    name, voice count, parameter list
+modules/<name>/module.c    the module, exports ts_module()
+modules/<name>/test.c      optional module-specific checks
+modules/template/          starting point
 host/tshost.c              dlopen host; renders a WAV or prints peak/RMS
-test/ts_test.c             native checks
-wrap/logue/                minimal hand-written drumlogue / microKORG2 ABIs
-wrap/drumlogue/unit.c      drumlogue synth unit
-wrap/microkorg2/unit.c     microKORG2 oscillator-slot unit
+test/ts_test.c             generic checks every module passes
+wrap/logue/                hand-written drumlogue / microKORG2 ABIs
+wrap/drumlogue/unit.c      generic drumlogue synth unit
+wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
 wrap/generic/              compile-in adapter for other platforms
+tools/ts-new.sh            scaffold script
 ```
+
+## The module config
+
+A parameter is declared once, in `TS_MODULE_PARAMS`:
+
+```c
+#define TS_MODULE_NAME   "Fmbass"
+#define TS_MODULE_VOICES 4
+
+#define TS_MODULE_PARAMS(X)                        \
+    X(WAVE,   0,   3, 0,   0, TS_PTYPE_ENUM)       \
+    X(RATIO,  0, 127, 0,  64, TS_PTYPE_NONE)       \
+    X(LEVEL,  0, 127, 0, 100, TS_PTYPE_NONE)
+```
+
+`X(Name, min, max, center, init, type)`.  `ts_config.h` turns that into
+`TS_P_WAVE` ... `TS_P_COUNT` and into the `ts_param_t` table, so the module,
+the drumlogue header and the microKORG2 header cannot disagree.
+
+Optional, in the same file:
+
+- `TS_MK2_SCALE_1000` — publish non-enum parameters on the microKORG2's 0..1000
+  knob scale and scale them back for the core.  `modules/tiny` uses it.
+- `TS_PARAM_STR(id, value)` — display string for an enum value.
+
+Limits are checked at compile time: 9 parameters, 8 voices, a 13-character
+name on drumlogue and 8 on microKORG2.
+
+## Writing the DSP
+
+`modules/template/module.c` is the smallest working module.  The rules that
+keep it loadable everywhere:
+
+- no libc, no `malloc`, no float in the audio path;
+- do not divide by a runtime value — that pulls a libgcc helper which traps
+  through libc's `raise()`, and a freestanding module has neither;
+- keep the instance inside `TS_MAX_INSTANCE_BYTES`;
+- append to `ts_module_t`, never reorder it.
+
+`ts_dsp.h` provides `ts_osc`, `ts_sine`, `ts_svf_lp`, the Q15.16 ADSR, a
+shift/subtract `ts_udiv`, and `ts_zero` (a volatile loop, so the compiler
+cannot turn a struct clear into a `memset`).  Using it is optional; nothing in
+the ABI depends on it.
+
+`render()` mixes all voices into mono Q15.  `render_voice()` renders one voice
+with a sample stride; oscillator-slot hosts call it.  A host calls one or the
+other for a given block — both advance voice state.
+
+The generic checks require a note at the declared defaults to be audible and a
+released note to reach silence, so a module that defaults to silence (or has an
+endless release) is a design error, not a test failure to work around.
 
 ## Build
 
-Native host and checks:
-
 ```sh
-make
-./build/host/tshost build/host/tiny.synthmodule --list
-./build/host/tshost build/host/tiny.synthmodule --out tiny.wav --note 60
+make MODULE=tiny                  # native host + checks
+make check MODULE=tiny            # run the checks
+make armhf MODULE=tiny            # 32-bit armhf module and host
+make aarch64 MODULE=tiny          # 64-bit arm module
+make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
+make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
+make dist MODULE=tiny             # everything the toolchains allow
 ```
 
-32-bit armhf (what the drumlogue and microKORG2 load), with
-`arm-linux-gnueabihf-gcc` on `PATH`:
+`CROSS_COMPILE` is a *directory* prefix, so the default triple stays intact:
+`make armhf CROSS_COMPILE=/opt/cross/bin/`.  Or name a compiler directly:
+`ARMHF_CC=/opt/cross/bin/arm-linux-gnueabihf-gcc`.
+
+Every output lands under `build/<module>/`; `make clean` removes all of them.
+
+Module and unit artifacts are ordinary shared objects with no `DT_NEEDED` and
+no undefined symbols, which is what keeps them independent of the device's
+glibc.  Verify with `readelf -d` and `nm -D -u`.  The host programs
+(`tshost`) are normal libc programs and do not take that path.
+
+## Offline use
 
 ```sh
-make armhf
-make drumlogue
-make mk2
+./build/tiny/host/tshost build/tiny/host/tiny.synthmodule --list
+./build/tiny/host/tshost build/tiny/host/tiny.synthmodule \
+    --param 1=120 --seconds 2 --out out.wav
 ```
 
-Use `CROSS_COMPILE=/path/to/bin/` (a directory prefix) or override
-`ARMHF_CC`/`A64_CC` for another toolchain.
-
-64-bit arm (Move / Schwung and other ARM hosts):
-
-```sh
-make aarch64
-```
-
-`build/armhf/tiny.drmlgunit` and `build/armhf/tiny.mk2unit` are ordinary
-shared objects with the platform's `unit_header` and `unit_*` callbacks.
-Modules are compiled freestanding and linked with `-nostdlib`, so they have
-no `DT_NEEDED` and no undefined symbols: verify with `readelf -d` and
-`nm -D -u`.  That is what keeps a build independent of the device's glibc
-version.  The host programs (`tshost`) are ordinary libc programs and do not
-take that path.
-
-## Parameters
-
-| # | Name    | Range | Default | Meaning |
-|---|---------|-------|---------|---------|
-| 0 | WAVE    | 0..3  | 0       | saw, square, triangle, sine |
-| 1 | CUTOFF  | 0..127| 96      | 40 Hz .. 7 kHz, quadratic |
-| 2 | RESON   | 0..127| 0       | filter damping |
-| 3 | ATTACK  | 0..127| 8       | 1 ms .. 4 s, quadratic |
-| 4 | DECAY   | 0..127| 40      | 1 ms .. 4 s |
-| 5 | SUSTAIN | 0..127| 100     | level |
-| 6 | RELEASE | 0..127| 32      | 1 ms .. 4 s |
-| 7 | DRIVE   | 0..127| 0       | cubic soft clip |
-| 8 | LEVEL   | 0..127| 100     | output |
-
-The desktop module uses 0..127 throughout so a MIDI CC maps one-to-one.  The
-microKORG2 wrapper declares the same knobs as 0..1000, because the microKORG2
-runtime reads ATTACK/DECAY/SUSTAIN/RELEASE from the unit header for its own
-voice envelope; the wrapper scales them back to 0..127 for the core.
+`tshost` writes to `<out>.tmp` and renames it, so a rejected argument or a
+failed render does not leave an old WAV looking like a new result.
 
 ## The loadable ABI
 
@@ -86,19 +137,7 @@ const ts_module_t *ts_module(void);
 
 `ts_module_t` carries the version, parameter table, opaque instance size and
 callbacks.  The host allocates `instance_size` bytes, calls `init`, pushes every
-declared default, then renders:
-
-```c
-ts_q15_t mono[64];
-mod->render(inst, mono, 64);                 /* all voices mixed    */
-mod->render_voice(inst, v, lane, 64, stride);/* one voice           */
-```
-
-`render()` and `render_voice()` both advance voice state; a host calls one or
-the other for a given block.  `voice_on`/`voice_off`/`voice_pitch` are the
-low-level path used by oscillator-slot hosts such as microKORG2, where the
-platform owns allocation and the amplitude envelope.  `set_env_bypass(1)`
-turns the core envelope off for that use.
+declared default, then renders.
 
 ABI rules: fields are append-only, `abi_version` is `0x00010000` (major 1),
 and a host checks `struct_size >= sizeof(ts_module_t)` before using the vtable.
@@ -107,29 +146,20 @@ and a host checks `struct_size >= sizeof(ts_module_t)` before using the vtable.
 
 - **drumlogue**: `wrap/drumlogue/unit.c` exports `unit_header` and the
   `unit_*` callbacks.  Target `(4 << 8) | k_unit_module_synth`.  Stereo float
-  on the host side, mono Q15 inside.
+  on the host side, mono Q15 inside.  The parameter table is expanded from the
+  module config.
 - **microKORG2**: `wrap/microkorg2/unit.c` is an oscillator-slot unit.  It
   reads `pitch[8]` and `trigger` from `unit_runtime_osc_context_t`, renders one
   core voice per lane, and ignores `unit_note_on`/`unit_pitch_bend` because the
   runtime has already put both in the context.
 - **Compile-in**: `wrap/generic/ts_adapter.c` holds an instance and scratch
-  buffer in the `ts_adapter_t` and gives plain
-  `init`/`render_stereo`/`note_on`/`set_param` entry points.  Link
-  `src/tinysynth.c` and the adapter; fill in the platform callbacks around
-  them.  This is the path for Schwung/Move and for a Blackfin DSP build.
+  buffer in `ts_adapter_t` and gives plain
+  `init`/`render_stereo`/`note_on`/`set_param` entry points.  Link the module
+  and the adapter; fill in the platform callbacks around them.  This is the
+  path for Schwung/Move and for a Blackfin DSP build.
 - **Blackfin**: the core uses only `int16_t`/`int32_t`/`uint32_t` arithmetic.
-  The 64-bit multiplies are at control rate (table scaling, fractional pitch),
-  not in the sample loop.  No libm and no libc are required.
-
-## Offline use
-
-```sh
-./build/host/tshost build/host/tiny.synthmodule --list
-./build/host/tshost build/host/tiny.synthmodule --param 1=120 --seconds 2 --out out.wav
-```
-
-`tshost` writes to `<out>.tmp` and renames it, so a rejected argument or a
-failed render does not leave an old WAV looking like a new result.
+  The 64-bit multiplies are at control rate (note increments, fractional
+  pitch), not in the sample loop.  No libm and no libc are required.
 
 ## License
 

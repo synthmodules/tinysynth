@@ -1,17 +1,54 @@
 /*
- * wrap/microkorg2/unit.c - microKORG2 oscillator-slot wrapper.
+ * wrap/microkorg2/unit.c - microKORG2 oscillator-slot wrapper for any module.
  *
  * A microKORG2 oscillator does not own voices or an envelope: the runtime
  * hands eight voice lanes plus a context with pitch and trigger bits.  This
  * wrapper drives one tinysynth voice per lane and bypasses the core envelope.
  *
- * Build: make mk2
- * Output: tiny.mk2unit
+ * The parameter table comes from the module's config.h.  When
+ * TS_MK2_SCALE_1000 is set, non-enum parameters are published on the
+ * microKORG2's 0..1000 knob scale and scaled back for the core.
+ *
+ * Build: make mk2 MODULE=<name>
+ * Output: build/armhf/<name>.mk2unit
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
 #include "tinysynth.h"
+#include "config.h"
+#include "ts_config.h"
 #include "microkorg2_unit.h"
+
+#if TS_MK2_SCALE_1000
+/* Rounded, so a default round-trips through ts_core_value() unchanged. */
+#define TS_MK2_PUBLISH(v, lo, hi, type) \
+    (((uint8_t)(type) == (uint8_t)TS_PTYPE_ENUM) ? (v) : \
+     ((int32_t)(lo) + \
+      (((int32_t)(v) - (int32_t)(lo)) * 1000 + ((hi) - (lo)) / 2) \
+      / ((hi) - (lo))))
+#else
+#define TS_MK2_PUBLISH(v, lo, hi, type) (v)
+#endif
+
+/* Names are 8 characters and the unit name 8 in the microKORG2 ABI. */
+#define TS_MK2_ROW_ONE(name, min, max, center, init, type) \
+    { (int16_t)TS_MK2_PUBLISH(min, min, max, type), \
+      (int16_t)TS_MK2_PUBLISH(max, min, max, type), \
+      (int16_t)TS_MK2_PUBLISH(center, min, max, type), \
+      (int16_t)TS_MK2_PUBLISH(init, min, max, type), \
+      (uint8_t)(type), 0, 0, 0, {#name} },
+
+#define TS_MK2_NAME_CHECK(name, ...) \
+    typedef char ts_mk2_name_##name[ \
+        (sizeof(#name) <= MK2_PARAM_NAME_LEN + 1) ? 1 : -1];
+TS_MODULE_PARAMS(TS_MK2_NAME_CHECK)
+
+typedef char ts_mk2_count_check[
+    (TS_PARAM_COUNT <= (int)MK2_MAX_PARAMS) ? 1 : -1];
+typedef char ts_mk2_module_name_check[
+    (sizeof(TS_MODULE_NAME) <= MK2_NAME_LEN + 1) ? 1 : -1];
+typedef char ts_mk2_voice_check[
+    (TS_MODULE_VOICES <= (int)MK2_MAX_VOICES) ? 1 : -1];
 
 static uint8_t                 s_mem[TS_MAX_INSTANCE_BYTES];
 static const ts_module_t      *s_mod;
@@ -23,16 +60,25 @@ static int16_t                 s_raw[TS_MAX_PARAMS];
 
 static ts_q15_t s_scratch[TS_MAX_FRAMES];
 
-/* 0..1000 (host units) -> 0..127 (core). */
-static int32_t ts_scale(int32_t v) {
-    return (v * 127 + 500) / 1000;
-}
-
 /* microKORG2 pitch[] is a MIDI note number, with the bend in the fraction. */
 static uint32_t ts_note_q16(float pitch) {
     if (pitch <= 0.0f) return 0u;
     if (pitch >= 127.0f) return 127u << 16;
     return (uint32_t)(pitch * 65536.0f + 0.5f);
+}
+
+/* Published value -> the module's native range.  Enums are published as-is. */
+static int32_t ts_core_value(uint8_t id, int32_t value) {
+    const ts_param_t *p = &s_mod->params[id];
+#if TS_MK2_SCALE_1000
+    if (p->type != (uint8_t)TS_PTYPE_ENUM) {
+        int32_t range = (int32_t)p->max - (int32_t)p->min;
+        value = (int32_t)p->min + (value * range + 500) / 1000;
+    }
+#endif
+    if (value < p->min) value = p->min;
+    if (value > p->max) value = p->max;
+    return value;
 }
 
 /* ------------------------------------------------------------- metadata --- */
@@ -44,23 +90,12 @@ TS_UNIT_HEADER const unit_header_t unit_header = {
     .dev_id      = 0x0000u,
     .unit_id     = 0x0001u,
     .version     = 0x00010000u,
-    .name        = "Tiny",
+    .name        = TS_MODULE_NAME,
     .num_presets = 0,
-    .num_params  = 9,
+    .num_params  = TS_PARAM_COUNT,
     .params = {
-        { 0,    3,   0,   0, MK2_PTYPE_ENUM, 0, 0, 0, {"WAVE"}    },
-        { 0, 1000, 500, 756, MK2_PTYPE_NONE, 0, 0, 0, {"CUTOFF"}  },
-        { 0, 1000,   0,   0, MK2_PTYPE_NONE, 0, 0, 0, {"RESON"}   },
-        { 0, 1000,   0,  63, MK2_PTYPE_NONE, 0, 0, 0, {"ATTACK"}  },
-        { 0, 1000,   0, 315, MK2_PTYPE_NONE, 0, 0, 0, {"DECAY"}   },
-        { 0, 1000,   0, 787, MK2_PTYPE_NONE, 0, 0, 0, {"SUSTAIN"} },
-        { 0, 1000,   0, 252, MK2_PTYPE_NONE, 0, 0, 0, {"RELEASE"} },
-        { 0, 1000,   0,   0, MK2_PTYPE_NONE, 0, 0, 0, {"DRIVE"}   },
-        { 0, 1000,   0, 787, MK2_PTYPE_NONE, 0, 0, 0, {"LEVEL"}   },
-        { 0, 0, 0, 0, MK2_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, MK2_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, MK2_PTYPE_NONE, 0, 0, 0, {""} },
-        { 0, 0, 0, 0, MK2_PTYPE_NONE, 0, 0, 0, {""} }
+        TS_MODULE_PARAMS(TS_MK2_ROW_ONE)
+        /* Remaining slots stay zero: not every unit uses all 13. */
     }
 };
 
@@ -93,9 +128,10 @@ TS_UNIT_EXPORT int8_t unit_init(const unit_runtime_desc_t *desc) {
     d.output_channels = desc->output_channels;
 
     if (s_mod->init(s_inst, &d) != 0) return MK2_ERR_MEMORY;
+    /* Push the module's own defaults; s_raw keeps the published values. */
     for (i = 0; i < s_mod->num_params; i++) {
         s_raw[i] = unit_header.params[i].init;
-        s_mod->set_param(s_inst, i, i == 0 ? s_raw[i] : ts_scale(s_raw[i]));
+        s_mod->set_param(s_inst, i, s_mod->params[i].init);
     }
     s_mod->set_env_bypass(s_inst, 1);
     s_prev_trigger = 0;
@@ -127,7 +163,7 @@ TS_UNIT_EXPORT void unit_render(const float *in, float *out, uint32_t frames) {
     if (!s_ready || !out || !s_ctx) return;
     if (frames > TS_MAX_FRAMES) return;
 
-    for (v = 0; v < s_ctx->voiceLimit && v < TS_MAX_VOICES; v++) {
+    for (v = 0; v < s_ctx->voiceLimit && v < TS_MODULE_VOICES; v++) {
         uint8_t  bit  = (uint8_t)(1u << v);
         uint8_t  on   = (s_ctx->trigger & bit) ? 1u : 0u;
         uint8_t  was  = (s_prev_trigger & bit) ? 1u : 0u;
@@ -160,12 +196,13 @@ TS_UNIT_EXPORT void unit_render(const float *in, float *out, uint32_t frames) {
 
 TS_UNIT_EXPORT void unit_set_param_value(uint8_t id, int32_t value) {
     const unit_param_t *p;
+
     if (!s_ready || id >= s_mod->num_params) return;
     p = &unit_header.params[id];
     if (value < p->min) value = p->min;
     if (value > p->max) value = p->max;
     s_raw[id] = (int16_t)value;
-    s_mod->set_param(s_inst, id, id == 0 ? value : ts_scale(value));
+    s_mod->set_param(s_inst, id, ts_core_value(id, value));
 }
 
 TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
@@ -174,9 +211,7 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
 }
 
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
-    static const char *const waves[4] = {"Saw", "Square", "Tri", "Sine"};
-    if (id == 0 && value >= 0 && value < 4) return waves[value];
-    return 0;
+    return TS_PARAM_STR(id, value);
 }
 
 TS_UNIT_EXPORT const uint8_t *unit_get_param_bmp_value(uint8_t id, int32_t value) {
