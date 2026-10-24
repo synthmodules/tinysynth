@@ -8,7 +8,12 @@
  *   TS_MODULE_PARAMS(X)
  *
  * and each X is X(Name, min, max, center, init, type).  Name is the
- * identifier used for TS_P_Name; it is also the displayed name.
+ * identifier used for TS_P_Name; it is also the displayed name, spelled
+ * verbatim into the compiled units' unit_header.  So it must be a name a
+ * logue device accepts: the drumlogue's set is " ABC...Z abc...z 0-9
+ * !?#$%&'()*+,-.:;<=>@" (platform/drumlogue/README.md) and has no
+ * underscore -- a Name of K_TUNE is drawn as "K" on the instrument.  Use
+ * KTUNE.  make strcheck checks every name against that set.
  *
  * Optional:
  *   TS_MK2_SCALE_1000  publish non-enum parameters as 0..1000 on microKORG2
@@ -40,6 +45,43 @@ enum { TS_MODULE_PARAMS(TS_ENUM_ONE) TS_P_COUNT };
 #ifndef TS_PARAM_STR
 #define TS_PARAM_STR(id, value) ((void)(id), (void)(value), (const char *)0)
 #endif
+
+/* A second, abbreviated spelling of a value, for a host that must fit the
+ * parameter's name in the same string.  Optional: without it a host asks for
+ * the long form alone and drops the name to make room.  TS_PARAM_STR's answer
+ * is still what the compiled units show. */
+#ifndef TS_PARAM_STR_SHORT
+#define TS_PARAM_STR_SHORT(id, value) ((void)(id), (void)(value), (const char *)0)
+#endif
+
+/* Freestanding modules have no strlen. */
+static inline int ts_str_fits(const char *s, uint8_t width) {
+    while (width != 0u && *s) {
+        s++;
+        width--;
+    }
+    return *s == '\0';
+}
+
+/* The module's words for a value, published through ts_module_t.param_str.
+ *
+ * A compiled unit gets these at build time: the wrapper calls TS_PARAM_STR
+ * with the id it was compiled for.  A host unit loads the module after its own
+ * header was written and cannot know the list, so it asks the module -- and
+ * this is that hook, expanded from the same TS_PARAM_STR the compiled units
+ * use, so both show the same word for the same value rather than two spellings
+ * of it.  `width` is the room the caller has: the long form when it fits, the
+ * short one when only that does, NULL when neither. */
+static inline const char *ts_param_value_str(uint8_t id, int32_t value,
+                                             uint8_t width) {
+    const char *long_form = TS_PARAM_STR(id, value);
+    const char *short_form = TS_PARAM_STR_SHORT(id, value);
+
+    if (!long_form) return (const char *)0;
+    if (width == 0u || ts_str_fits(long_form, width)) return long_form;
+    if (short_form && ts_str_fits(short_form, width)) return short_form;
+    return (const char *)0;
+}
 
 /* A drum module maps notes, so the generic checks must play one it responds
  * to.  Override in config.h. */

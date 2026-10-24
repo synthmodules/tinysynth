@@ -53,26 +53,43 @@ static const char *readout(int slot) {
     return unit_get_param_str_value(id, unit_get_param_value(id));
 }
 
-/* The host's readout rule: three characters of the module's parameter name
- * when the widest value leaves room in the eight-character column, else the
- * value alone. */
-static void want_slot(char *out, size_t size, const ts_host_param_t *p,
+/* What the host must answer.  A module that names its values gets a word in
+ * what the three-character name leaves ("WAV Sqr"), or the whole column when
+ * only its long form fits; otherwise the numeric rule.  Written from the rule,
+ * not from the host, so a change to either fails here. */
+static void want_slot(char *out, size_t size, int id, const ts_host_param_t *p,
                       int32_t value) {
+    const ts_module_t *m = ts_host_module();
+    const char *words;
     char   name[4];
     size_t n;
     int    wmin = snprintf(NULL, 0, "%d", (int)p->min);
     int    wmax = snprintf(NULL, 0, "%d", (int)p->max);
     int    widest = wmin > wmax ? wmin : wmax;
 
-    if (widest + 1 + 3 > 8) {
-        snprintf(out, size, "%d", (int)value);
-        return;
-    }
     snprintf(name, sizeof name, "%.3s", p->name);
     n = strlen(name);
     while (n > 0u && name[n - 1u] == ' ') name[--n] = '\0';
-    if (n == 0u) snprintf(out, size, "%d", (int)value);
-    else snprintf(out, size, "%s %d", name, (int)value);
+
+    if (m != NULL && TS_MODULE_HAS_PARAM_STR(m)) {
+        words = m->param_str((uint8_t)id, value,
+                             (uint8_t)(8u - (n != 0u ? n + 1u : 0u)));
+        if (words != NULL && words[0] != '\0' && n != 0u) {
+            snprintf(out, size, "%s %s", name, words);
+            return;
+        }
+        words = m->param_str((uint8_t)id, value, 8u);
+        if (words != NULL && words[0] != '\0') {
+            snprintf(out, size, "%s", words);
+            return;
+        }
+    }
+
+    if (widest + 1 + 3 > 8 || n == 0u) {
+        snprintf(out, size, "%d", (int)value);
+        return;
+    }
+    snprintf(out, size, "%s %d", name, (int)value);
 }
 
 static int lane_loud(const float *buf, uint32_t lane) {
@@ -121,7 +138,7 @@ int main(void) {
 
     e = ts_host_entry(tiny_index);
     for (i = 0; i < (int)e->num_params && i < TH_SLOTS; i++) {
-        want_slot(want, sizeof want, &e->params[i], e->params[i].init);
+        want_slot(want, sizeof want, i, &e->params[i], e->params[i].init);
         printf("P %d: %s\n", i + 1, readout(i));
         check_text(readout(i), want, "the slot starts at the module's default");
     }
@@ -149,6 +166,26 @@ int main(void) {
     check(ts_host_module()->get_param(ts_host_instance(), 1) ==
               e->params[1].max,
           "the knob reached the module's own parameter");
+
+    /* A delivered position counts as a turn on this knob scale too (0..1023):
+     * one position is one value, whatever the dial's range, so the encoder
+     * does not have to be turned a quarter of its travel to change WAVE at
+     * all.  The readout names the value the module was given -- and the module
+     * abbreviates its own word to fit beside the name. */
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 0);   /* where it already is */
+    unit_render(NULL, out, FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) ==
+              e->params[0].min,
+          "a repeated position is a redraw, not a turn");
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 1);
+    unit_render(NULL, out, FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) ==
+              e->params[0].min + 1,
+          "one delivered position moves the value by one");
+    want_slot(want, sizeof want, 0, &e->params[0], e->params[0].min + 1);
+    check_text(want, "WAV Sqr", "the rule expects the word beside the name");
+    check_text(unit_get_param_str_value((uint8_t)TH_SLOT_FIRST, TH_SLOT_MAX),
+               want, "the readout names the value, not the panel's position");
 
     unit_teardown();
     check(ts_host_module() == NULL, "teardown unloads the module");

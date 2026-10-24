@@ -371,7 +371,8 @@ static const ts_module_t ts_module_desc = {
     ts_gate_on_impl,
     ts_gate_off_impl,
     ts_noop_u32,       /* tempo */
-    ts_set_env_bypass_impl
+    ts_set_env_bypass_impl,
+    ts_param_value_str /* the words WAVE uses, for a runtime host */
 };
 
 TS_EXPORT const ts_module_t *ts_module(void) {

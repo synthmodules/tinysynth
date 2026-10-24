@@ -83,28 +83,28 @@ static void ts_recalc(struct ts_drums *s, uint8_t id, int32_t value) {
     uint32_t p = (uint32_t)value;
 
     switch (id) {
-    case TS_P_K_TUNE:                       /* 35..110 Hz */
+    case TS_P_KTUNE:                       /* 35..110 Hz */
         s->k_base_inc = (35u + (p * 75u) / 127u) * s->phase_scale;
         break;
-    case TS_P_S_TUNE:                       /* 120..320 Hz body */
+    case TS_P_STUNE:                       /* 120..320 Hz body */
         s->s_base_inc = (120u + (p * 200u) / 127u) * s->phase_scale;
         break;
-    case TS_P_K_DECAY:                      /* 20..1200 ms */
+    case TS_P_KDECAY:                      /* 20..1200 ms */
         s->k_amp_step = ts_step_ms(s->sr, 20u + (p * p * 1180u) / 16129u);
         break;
-    case TS_P_S_DECAY:                      /* 20..800 ms */
+    case TS_P_SDECAY:                      /* 20..800 ms */
         s->s_amp_step = ts_step_ms(s->sr, 20u + (p * p * 780u) / 16129u);
         break;
-    case TS_P_K_TONE:
+    case TS_P_KTONE:
         s->k_tone = value * 258;
         break;
-    case TS_P_K_LEVEL:
+    case TS_P_KLEVEL:
         s->k_level = value * 258;
         break;
-    case TS_P_S_TONE:                       /* noise amount */
+    case TS_P_STONE:                       /* noise amount */
         s->s_tone = value * 258;
         break;
-    case TS_P_S_LEVEL:
+    case TS_P_SLEVEL:
         s->s_level = value * 258;
         break;
     default:
@@ -373,7 +373,8 @@ static const ts_module_t ts_module_desc = {
     ts_gate_on_impl,
     ts_gate_off_impl,
     ts_set_tempo_impl,
-    ts_set_env_bypass_impl
+    ts_set_env_bypass_impl,
+    ts_param_value_str /* no words here yet; the hook is what a host reads */
 };
 
 TS_EXPORT const ts_module_t *ts_module(void) {

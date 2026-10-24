@@ -2,10 +2,12 @@
  * ts_host.c - the loaded module, the knob positions, and the file scan.
  *
  * The unit is a *host*: it owns one tinysynth instance and points it at a file
- * the player chooses.  Everything the panel shows about a slot -- the name and
- * the value -- comes from the module's own descriptor, copied out of the file
- * when /Programs was scanned, so a readout never depends on the audio thread
- * having got round to a parameter change.
+ * the player chooses.  The parameter names and ranges come from the module's
+ * own descriptor, copied out of the file when /Programs was scanned; the words
+ * a value is spelled with ("Saw", "Sqr") can only come from the module itself
+ * and are asked for as the panel draws, because a host's header was written
+ * before the module was chosen.  Neither depends on the audio thread having
+ * got round to a parameter change.
  *
  * The three rules this file exists to keep:
  *
@@ -51,9 +53,28 @@ static uint32_t        s_samplerate;
 
 /* Slot positions, and the native values waiting to go to the module. */
 static int32_t         s_pos[TS_HOST_SLOTS];
+/* The encoder position the device last delivered for the slot.  On a replayed
+ * part it is the same as s_pos; on a turn it is the device's own number, which
+ * is what the next turn is counted from -- s_pos moves to the place the value
+ * now stands, and the two are deliberately not the same number. */
+static int32_t         s_last_pos[TS_HOST_SLOTS];
 static int32_t         s_pending[TS_HOST_SLOTS];
 static uint32_t        s_dirty;
 static int             s_replay;
+
+/* A counted slot moves one value for every position the device delivers, and
+ * one more for each TS_HOST_TURN_UNIT of travel in a single delivery.
+ *
+ * The device has already done the scaling: it moves a parameter's own value,
+ * and what reaches this unit is that value on the 0..1000 range this slot
+ * declares.  Mapping it back proportionally onto a 0..3 parameter put a
+ * quarter of the dial on each value, and counting in sixteenths (rgntsynth's
+ * kStepQuantum) assumed one detent moved the number by 64.  On this instrument
+ * a detent moves it by one or two, so both rules left WAVE needing dozens of
+ * turns before anything happened.  Count the positions instead: a detent is a
+ * step, as it is for a compiled parameter, and a burst is as many steps as it
+ * has travel. */
+#define TS_HOST_TURN_UNIT 8
 
 /* ---------------------------------------------------------------- helpers -- */
 
@@ -99,11 +120,16 @@ static const ts_host_entry_t *selected_entry(void) {
 
 /* A module is only usable if it promised the ABI this unit was compiled
  * against and supplied every callback the render path calls.  Checking here
- * means the render path never has to. */
+ * means the render path never has to.
+ *
+ * The size check is the vtable as it stood before param_str was appended, not
+ * today's: a module built against an older header is still a module, and it
+ * simply has no words for its values.  Requiring the whole struct would make
+ * a newly built unit refuse every .synthmodule already on the instrument. */
 static int module_ok(const ts_module_t *m) {
     return m != NULL &&
            TS_ABI_OK(m->abi_version) &&
-           m->struct_size >= sizeof(ts_module_t) &&
+           m->struct_size >= TS_MODULE_BASE_BYTES &&
            m->name != NULL &&
            m->params != NULL &&
            m->num_params <= TS_MAX_PARAMS &&
@@ -368,6 +394,7 @@ void ts_host_slots_seed(void) {
 
     for (i = 0; i < TS_HOST_SLOTS; i++) {
         s_pos[i] = TS_HOST_SLOT_DECL_INIT;
+        s_last_pos[i] = TS_HOST_SLOT_DECL_INIT;
         s_pending[i] = 0;
     }
     s_dirty = 0;
@@ -375,12 +402,15 @@ void ts_host_slots_seed(void) {
 
     for (i = 0; i < (int)e->num_params && i < TS_HOST_SLOTS; i++) {
         s_pos[i] = value_to_pos(&e->params[i], e->params[i].init);
+        s_last_pos[i] = s_pos[i];
         s_pending[i] = e->params[i].init;
     }
 }
 
 void ts_host_slot_set(int slot, int32_t pos) {
     const ts_host_entry_t *e = selected_entry();
+    const ts_host_param_t *p;
+    int32_t delta, index, next;
 
     if (!e || slot < 0 || slot >= TS_HOST_SLOTS) return;
     if (pos < 0) pos = 0;
@@ -390,11 +420,54 @@ void ts_host_slot_set(int slot, int32_t pos) {
      * nothing stored here; the file's own default stands. */
     if (s_replay && pos == TS_HOST_SLOT_DECL_INIT) return;
 
-    s_pos[slot] = pos;
-    if (slot < (int)e->num_params) {
+    if (slot >= (int)e->num_params) {
+        /* Nothing under this knob: keep the position for the panel, but there
+         * is no module parameter to push. */
+        s_pos[slot] = pos;
+        s_last_pos[slot] = pos;
+        return;
+    }
+
+    p = &e->params[slot];
+
+    /* A part's value is a position, not a gesture: place what it stands for,
+     * and start the counting from where it was placed. */
+    if (s_replay) {
+        s_pos[slot] = pos;
+        s_last_pos[slot] = pos;
         s_pending[slot] = ts_host_pos_to_value(slot, pos);
         s_dirty |= 1u << slot;
+        return;
     }
+
+    /* After the window every delivered position is the knob -- see
+     * TS_HOST_TURN_UNIT.  A panel that repeats a position it already sent is
+     * not a turn, and would otherwise walk the value on every redraw. */
+    delta = pos - s_last_pos[slot];
+    if (delta == 0) return;
+    s_last_pos[slot] = pos;
+
+    index = ts_host_pos_to_value(slot, s_pos[slot]);
+    if (pos == 0 || pos == s_slot_max) {
+        /* The ends of the travel are the ends of the range.  Counting rounds,
+         * and a knob turned fully down has to read the parameter's minimum,
+         * not nearly it -- and the position the panel reads back has to be the
+         * end, or its own knob would stop short of its own stop. */
+        next = pos == 0 ? (int32_t)p->min : (int32_t)p->max;
+    } else if (delta > 0) {
+        next = index + (delta + TS_HOST_TURN_UNIT - 1) / TS_HOST_TURN_UNIT;
+    } else {
+        next = index - ((-delta + TS_HOST_TURN_UNIT - 1) / TS_HOST_TURN_UNIT);
+    }
+    if (next < p->min) next = p->min;
+    if (next > p->max) next = p->max;
+    if (next == index) return;
+
+    /* The value's own position, not the encoder's: the readout and the
+     * module's value are read at this one. */
+    s_pos[slot] = value_to_pos(p, next);
+    s_pending[slot] = next;
+    s_dirty |= 1u << slot;
 }
 
 int32_t ts_host_slot_get(int slot) {
@@ -434,13 +507,24 @@ void ts_host_end_replay(void) {
 #define TS_HOST_STR_WIDTH 8u
 #define TS_HOST_STR_NAME  3u
 
+/* The module's word for a value, or NULL when it has none (or none that fits).
+ * `width` excludes the terminator: the caller has already subtracted the name
+ * and its space when it wants the word beside the name. */
+static const char *value_words(int slot, int32_t value, uint8_t width) {
+    if (!s_mod || slot < 0 || slot >= (int)s_mod->num_params) return NULL;
+    if (!TS_MODULE_HAS_PARAM_STR(s_mod)) return NULL;
+    return s_mod->param_str((uint8_t)slot, value, width);
+}
+
 const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len) {
     const ts_host_entry_t *e = selected_entry();
     const ts_host_param_t *p;
+    const char *words;
     char value[TS_READOUT_LEN];
     char lo[TS_READOUT_LEN];
     char hi[TS_READOUT_LEN];
     char name[TS_HOST_STR_NAME + 1u];
+    int32_t native;
     size_t widest, n;
 
     if (!buf || len == 0u) return buf;
@@ -449,22 +533,38 @@ const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len)
         return buf;
     }
     p = &e->params[slot];
-    ts_value_str(value, sizeof value, ts_host_pos_to_value(slot, pos), NULL);
-    ts_value_str(lo, sizeof lo, p->min, NULL);
-    ts_value_str(hi, sizeof hi, p->max, NULL);
-    widest = strlen(lo);
-    if (strlen(hi) > widest) widest = strlen(hi);
+    native = ts_host_pos_to_value(slot, pos);
 
-    if (widest + 1u + TS_HOST_STR_NAME > TS_HOST_STR_WIDTH) {
-        snprintf(buf, len, "%s", value);
-        return buf;
-    }
     n = strlen(p->name);
     if (n > TS_HOST_STR_NAME) n = TS_HOST_STR_NAME;
     memcpy(name, p->name, n);
     name[n] = '\0';
     while (n > 0u && name[n - 1u] == ' ') name[--n] = '\0';
-    if (n == 0u)
+
+    /* A module that names its values gets the name beside it when a word fits
+     * in what the name leaves -- "WAV Sqr" -- and the whole column when only
+     * the long form does: "Square".  Asking for the width is what lets the
+     * module answer with its abbreviation rather than have the host cut one. */
+    words = value_words(slot, native,
+                        (uint8_t)(TS_HOST_STR_WIDTH -
+                                  (n != 0u ? n + 1u : 0u)));
+    if (words && words[0] != '\0' && n != 0u) {
+        snprintf(buf, len, "%s %s", name, words);
+        return buf;
+    }
+    words = value_words(slot, native, (uint8_t)TS_HOST_STR_WIDTH);
+    if (words && words[0] != '\0') {
+        snprintf(buf, len, "%s", words);
+        return buf;
+    }
+
+    ts_value_str(value, sizeof value, native, NULL);
+    ts_value_str(lo, sizeof lo, p->min, NULL);
+    ts_value_str(hi, sizeof hi, p->max, NULL);
+    widest = strlen(lo);
+    if (strlen(hi) > widest) widest = strlen(hi);
+
+    if (widest + 1u + TS_HOST_STR_NAME > TS_HOST_STR_WIDTH || n == 0u)
         snprintf(buf, len, "%s", value);
     else
         snprintf(buf, len, "%s %s", name, value);

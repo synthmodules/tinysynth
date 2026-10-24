@@ -35,4 +35,14 @@ static inline const char *ts_tiny_param_str(int32_t id, int32_t value) {
     return (id == 0 && value >= 0 && value < 4) ? waves[value] : 0;
 }
 
+/* The same words abbreviated, for a host whose readout must also carry the
+ * knob's name ("WAV Sqr" in the device's eight-character column).  The
+ * compiled units never ask for these: their header names the knob, so they
+ * have the whole column for "Square". */
+#define TS_PARAM_STR_SHORT(id, value) ts_tiny_param_str_short((id), (value))
+static inline const char *ts_tiny_param_str_short(int32_t id, int32_t value) {
+    static const char *const waves[4] = {"Saw", "Sqr", "Tri", "Sin"};
+    return (id == 0 && value >= 0 && value < 4) ? waves[value] : 0;
+}
+
 #endif /* TS_MODULE_CONFIG_H */

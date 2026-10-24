@@ -132,7 +132,8 @@ int main(int argc, char **argv) {
     m = entry();
     if (!m) die("ts_module returned NULL", 0);
     if (!TS_ABI_OK(m->abi_version)) die("module ABI is not 1.x", 0);
-    if (m->struct_size < sizeof(ts_module_t)) die("module vtable is too small", 0);
+    if (m->struct_size < TS_MODULE_BASE_BYTES)
+        die("module vtable is too small", 0);
     if (m->num_params > TS_MAX_PARAMS) die("module declares too many params", 0);
     if (!m->params) die("module has no parameter table", 0);
     if (m->instance_size == 0u || m->instance_size > TS_MAX_INSTANCE_BYTES)

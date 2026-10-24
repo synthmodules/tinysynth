@@ -42,6 +42,23 @@ static unit_runtime_osc_context_t s_ctx;
 
 static int failures;
 
+/* The drumlogue's accepted characters for a parameter name, from
+ * platform/drumlogue/README.md.  The microKORG2's list also allows `_`, but
+ * a name valid on the stricter of the two shows on both, and an invalid one
+ * fails silently: the drumlogue panel stops at the first character it does
+ * not accept, so K_TUNE is drawn as "K".  Hence the check here -- the device
+ * will not tell you. */
+static int name_chars_ok(const char *s) {
+    static const char ok[] =
+        " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        "!?#$%&'()*+,-.:;<=>@";
+
+    if (!s) return 0;
+    for (; *s; s++)
+        if (!strchr(ok, *s)) return 0;
+    return 1;
+}
+
 static void check(int ok, uint8_t id, const char *what) {
     if (!ok) {
         fprintf(stderr, "FAIL: param %u: %s\n", (unsigned)id, what);
@@ -112,6 +129,9 @@ int main(void) {
          * repeats the name. */
         check(strcmp(unit_header.params[i].name, m->params[i].name) == 0, i,
               "the header row carries the module's own parameter name");
+        check(name_chars_ok(unit_header.params[i].name), i,
+              "the name uses only characters the drumlogue accepts "
+              "(no underscore: it is drawn as the part before it)");
         expect(i, unit_header.params[i].init, m->params[i].init);
     }
 

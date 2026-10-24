@@ -10,6 +10,7 @@
 #ifndef TINYSYNTH_H
 #define TINYSYNTH_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define TS_ABI_VERSION        0x00010000u
@@ -109,7 +110,33 @@ typedef struct ts_module {
     /* 1 = output raw voice level; the host owns the amplitude envelope.
      * Used by oscillator-slot wrappers such as microKORG2. */
     void    (*set_env_bypass)(void *self, uint8_t bypass);
+
+    /* The module's own word for a parameter value ("Saw"), or NULL for a
+     * parameter it spells in numbers.  A compiled unit does not need this --
+     * its readout is built from TS_PARAM_STR at compile time -- but a host
+     * loads the module after its own header is fixed, so the same words can
+     * only come from the module itself.
+     *
+     * `width` is how many characters the caller has room for, excluding the
+     * terminator: a host must spell the knob's name in the same short column,
+     * so it asks for a shorter word ("Sqr") than a compiled unit has room for
+     * ("Square").  The module answers with the longest form that fits, or NULL
+     * when none does.
+     *
+     * Appended, like every field after struct_size; a module built before it
+     * existed has a shorter struct. */
+    const char *(*param_str)(uint8_t id, int32_t value, uint8_t width);
 } ts_module_t;
+
+/* The vtable as it stood before param_str was appended.  A host must accept a
+ * module that declares only this much: such a module offers no words, and
+ * reading past its struct would be reading the module's own memory. */
+#define TS_MODULE_BASE_BYTES ((uint32_t)offsetof(ts_module_t, param_str))
+#define TS_MODULE_HAS_PARAM_STR(m) \
+    ((m)->param_str != \
+         (const char *(*)(uint8_t, int32_t, uint8_t))0 && \
+     (m)->struct_size >= (uint32_t)(offsetof(ts_module_t, param_str) + \
+                                    sizeof((m)->param_str)))
 
 #if defined(TS_NO_EXPORT)
 #define TS_EXPORT

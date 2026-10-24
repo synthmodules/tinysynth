@@ -144,12 +144,21 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
 
 /* The readout the panel draws under a knob.  The string REPLACES the number,
  * so the module's own parameter name has to be in it; the UNIT knob shows the
- * module's name. */
+ * module's name.
+ *
+ * A slot is read at the position the unit is holding, not at the value the
+ * panel passes: a slot counts the encoder's positions, so the encoder's
+ * position and the value's position are not the same number (see
+ * ts_host_slot_set), and the string has to name the value the module was
+ * actually given. */
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
     if (id == TH_UNIT_PARAM) return ts_host_unit_readout(value);
-    if (id >= TH_SLOT_FIRST && id < TH_SLOT_FIRST + TH_SLOTS)
-        return ts_host_slot_readout((int)(id - TH_SLOT_FIRST), value,
+    if (id >= TH_SLOT_FIRST && id < TH_SLOT_FIRST + TH_SLOTS) {
+        int slot = (int)(id - TH_SLOT_FIRST);
+
+        return ts_host_slot_readout(slot, ts_host_slot_get(slot),
                                     s_str[id], sizeof s_str[id]);
+    }
     return 0;
 }
 

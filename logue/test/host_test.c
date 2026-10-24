@@ -59,27 +59,45 @@ static const char *readout(int slot) {
     return unit_get_param_str_value(id, unit_get_param_value(id));
 }
 
-/* What the host must answer: the module's name in at most three characters
- * when the widest value leaves room in the device's eight-character column,
- * otherwise the value alone.  Written from the rule, not from the host, so a
- * change to the budget fails here. */
-static void want_slot(char *out, size_t size, const ts_host_param_t *p,
+/* What the host must answer.  A module that names its values gets a word in
+ * what the three-character name leaves ("WAV Sqr"), or the whole column when
+ * only its long form fits ("Square"); otherwise the numeric rule -- name and
+ * value when the widest value still leaves room for three characters, the
+ * value alone when it does not.  Written from the rule, not from the host, so
+ * a change to the budget fails here. */
+static void want_slot(char *out, size_t size, int id, const ts_host_param_t *p,
                       int32_t value) {
+    const ts_module_t *m = ts_host_module();
+    const char *words;
     char   name[4];
     size_t n;
     int    wmin = snprintf(NULL, 0, "%d", (int)p->min);
     int    wmax = snprintf(NULL, 0, "%d", (int)p->max);
     int    widest = wmin > wmax ? wmin : wmax;
 
-    if (widest + 1 + 3 > 8) {
-        snprintf(out, size, "%d", (int)value);
-        return;
-    }
     snprintf(name, sizeof name, "%.3s", p->name);
     n = strlen(name);
     while (n > 0u && name[n - 1u] == ' ') name[--n] = '\0';
-    if (n == 0u) snprintf(out, size, "%d", (int)value);
-    else snprintf(out, size, "%s %d", name, (int)value);
+
+    if (m != NULL && TS_MODULE_HAS_PARAM_STR(m)) {
+        words = m->param_str((uint8_t)id, value,
+                             (uint8_t)(8u - (n != 0u ? n + 1u : 0u)));
+        if (words != NULL && words[0] != '\0' && n != 0u) {
+            snprintf(out, size, "%s %s", name, words);
+            return;
+        }
+        words = m->param_str((uint8_t)id, value, 8u);
+        if (words != NULL && words[0] != '\0') {
+            snprintf(out, size, "%s", words);
+            return;
+        }
+    }
+
+    if (widest + 1 + 3 > 8 || n == 0u) {
+        snprintf(out, size, "%d", (int)value);
+        return;
+    }
+    snprintf(out, size, "%s %d", name, (int)value);
 }
 
 static int audible(const float *buf, uint32_t frames) {
@@ -133,7 +151,7 @@ int main(void) {
     /* Every slot names its parameter and shows the module's declared default,
      * not the bottom of the knob's travel.  This is what a fresh part stores. */
     for (i = 0; i < (int)e->num_params && i < TH_SLOTS; i++) {
-        want_slot(want, sizeof want, &e->params[i], e->params[i].init);
+        want_slot(want, sizeof want, i, &e->params[i], e->params[i].init);
         printf("P %d: %s\n", i + 1, readout(i));
         check(strlen(readout(i)) <= 8u,
               "the slot readout fits the device's eight-character column");
@@ -168,14 +186,18 @@ int main(void) {
      * zeros mean "nothing stored", so the module's defaults must stand. */
     unit_set_param_value(TH_UNIT_PARAM, tiny_index);
     unit_set_param_value((uint8_t)(TH_SLOT_FIRST + 1), TH_SLOT_INIT);
-    want_slot(want, sizeof want, &e->params[1], e->params[1].init);
+    want_slot(want, sizeof want, 1, &e->params[1], e->params[1].init);
     check_text(readout(1), want, "a replayed zero keeps the module's default");
     unit_render(NULL, out, TS_MAX_FRAMES);
 
-    /* After the first block a zero is a knob at the bottom of its travel. */
+    /* After the first block a zero is a knob at the bottom of its travel, and
+     * the bottom of the travel is the parameter's own minimum. */
     unit_set_param_value((uint8_t)(TH_SLOT_FIRST + 1), TH_SLOT_INIT);
-    want_slot(want, sizeof want, &e->params[1], e->params[1].min);
+    want_slot(want, sizeof want, 1, &e->params[1], e->params[1].min);
     check_text(readout(1), want, "after the window a zero is a knob");
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 1) == e->params[1].min,
+          "the zero reached the module's own minimum");
 
     /* A knob change reaches the loaded module, on the render thread. */
     unit_set_param_value((uint8_t)(TH_SLOT_FIRST + 1), TH_SLOT_MAX);
@@ -189,8 +211,57 @@ int main(void) {
           "the knob reached the module's own parameter");
 
     /* The readout follows the knob. */
-    want_slot(want, sizeof want, &e->params[1], e->params[1].max);
+    want_slot(want, sizeof want, 1, &e->params[1], e->params[1].max);
     check_text(readout(1), want, "the readout follows the knob");
+
+    /* A slot counts the positions the device delivers.  WAVE is 0..3: mapped
+     * proportionally a quarter of the dial would be one waveform, and counting
+     * in sixteenths (64 units) assumed a detent moves the number by 64 -- on
+     * the instrument it moves by one or two, so the value needed dozens of
+     * turns to change at all.  One delivered position is one value, as one
+     * detent is one value for a compiled parameter. */
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 0);   /* where it already is */
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) ==
+              e->params[0].min,
+          "a repeated position is a redraw, not a turn");
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 1);
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) ==
+              e->params[0].min + 1,
+          "one delivered position moves the value by one");
+
+    /* The panel is handed positions; the readout names the value the module was
+     * given, and the module's own word for it is abbreviated to fit beside the
+     * three-character name: "WAV Sqr", not "WAV Square". */
+    want_slot(want, sizeof want, 0, &e->params[0], e->params[0].min + 1);
+    check_text(want, "WAV Sqr", "the rule expects the word beside the name");
+    check_text(readout(0), want, "the readout names the value");
+    check_text(unit_get_param_str_value((uint8_t)TH_SLOT_FIRST, TH_SLOT_MAX),
+               want, "the panel's own position is not where the value sits");
+
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 2);
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) ==
+              e->params[0].min + 2,
+          "a second position moves it again");
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 3);
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) == e->params[0].max,
+          "the value stops at the parameter's own maximum");
+    check_text(readout(0), "WAV Sine", "the last value is the module's last word");
+
+    /* A burst is one value per TS_HOST_TURN_UNIT of travel, and a burst past
+     * the end leaves the value at the end rather than somewhere beyond it. */
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 40);
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) == e->params[0].max,
+          "a burst past the top stays at the maximum");
+    unit_set_param_value((uint8_t)TH_SLOT_FIRST, 39);
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(ts_host_module()->get_param(ts_host_instance(), 0) ==
+              e->params[0].max - 1,
+          "one position back from past the end moves the value down by one");
 
     /* Switching modules re-seeds every slot from the new file. */
     unit_set_param_value(TH_UNIT_PARAM, drums_index);
@@ -199,7 +270,7 @@ int main(void) {
     check_text(unit_get_param_str_value(TH_UNIT_PARAM, drums_index), "Drums",
                "the readout followed the module");
     e = ts_host_entry(drums_index);
-    want_slot(want, sizeof want, &e->params[0], e->params[0].init);
+    want_slot(want, sizeof want, 0, &e->params[0], e->params[0].init);
     check_text(readout(0), want, "the new module's defaults are seeded");
 
     unit_teardown();

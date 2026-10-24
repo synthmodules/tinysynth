@@ -92,10 +92,24 @@ void ts_host_set_samplerate(uint32_t samplerate);
 
 /* Record a knob position.  Ignored inside the replay window when it equals the
  * declared init; otherwise the value is applied to the module on the render
- * thread, never from the callback that delivered it. */
+ * thread, never from the callback that delivered it.
+ *
+ * Every delivered position counts as a turn: the device has already scaled
+ * the encoder, so one position moves the value by one, as one detent does for
+ * a compiled parameter, and a burst of travel moves it by one step for each
+ * eight positions.  Mapping the position proportionally put a quarter of the
+ * dial on each value of Tiny's 0..3 WAVE, and counting in
+ * sixteenths (rgntsynth's kStepQuantum) assumed a detent of 64 -- on the
+ * instrument a detent moves the number by one or two, so both needed dozens of
+ * turns before the value changed.  A position repeated unchanged is a panel
+ * redraw, not a turn.  For these `pos` is the encoder's position, not the
+ * value's -- see ts_host_slot_get. */
 void ts_host_slot_set(int slot, int32_t pos);
 
-/* The last position a slot was given (or seeded with). */
+/* The position the slot's value sits at -- the knob position the module was
+ * last given.  On a counted parameter this is where the value is, which is not
+ * necessarily where the encoder is; the panel must read the value out at this
+ * position, not at the one it passed in. */
 int32_t ts_host_slot_get(int slot);
 
 /* Put every slot where the loaded file's defaults say.  Called after a select
@@ -112,10 +126,12 @@ void ts_host_end_replay(void);
 /* Knob position -> the module's native value, clamped to its range. */
 int32_t ts_host_pos_to_value(int slot, int32_t pos);
 
-/* "NAME <native value>" for the panel -- the module's name in at most three
- * characters, and dropped when the value needs the device's eight-character
- * column, as rgntsynth's slot readout does -- or "---" for a slot the loaded
- * module has no parameter in. */
+/* The panel's string for a slot: the value's word from the module when it has
+ * one ("Saw"), the module's name in at most three characters beside it when
+ * both fit the device's eight-character column ("WAV Sqr"), the word alone
+ * when only the long form does ("Square"), otherwise "NAME value"; "---" for a
+ * slot the loaded module has no parameter in.  `pos` is the position the value
+ * sits at, i.e. ts_host_slot_get(), not the value the panel passed in. */
 const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len);
 
 /* The loaded module's own name, for the UNIT slot's readout. */

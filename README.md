@@ -89,6 +89,11 @@ Optional, in the same file:
 - `TS_PARAM_STR(id, value)` — the value's own words in the panel readout
   (`"Saw"`, `"1/8"`); without it the value is decimal.  The wrappers put the
   parameter's name in front, so the slot reads `WAVE Saw`.
+- `TS_PARAM_STR_SHORT(id, value)` — the same words abbreviated for a caller
+  with less room (`"Sqr"`).  The host unit must fit the knob's name in the same
+  eight-character column and asks through `param_str` with the width it has, so
+  a value reads `WAV Sqr` there and `Square` in a compiled unit.  Without it the
+  host shows the long form alone when that fits.
 - `TS_MODULE_TEST_NOTE` — the note the generic checks play.  Default 60; a
   note-mapped module such as `modules/drums` sets 36.
 
@@ -216,7 +221,9 @@ The host units are the exception: their header can only label a slot `P 1`, so
 the hosted module's name has to travel in the string.  They follow rgntsynth's
 budget — the device's value column is eight characters (regine's
 `nfxhost_platform.h`), at most three of them the name — and drop the name
-entirely when the value needs the column.  See `ts_host_slot_readout`.
+entirely when the value needs the column.  The value's words are asked of the
+loaded module with the room that is left, so the same `Square` is `Sqr` there
+and the long form in a compiled unit.  See `ts_host_slot_readout`.
 
 ## Host unit: a module loaded from the device filesystem
 
@@ -235,6 +242,21 @@ which `.synthmodule` to run.
 - Selecting a module seeds every slot from the module's declared `init`, and a
   fresh part's replay window is read as "nothing stored here" so it does not
   overwrite those defaults with zeros.
+- A delivered knob position is a *turn, not a sweep*, and every slot counts
+  them: one position the device sends moves the value by one, from wherever it
+  sits, and a burst moves it by one for each eight positions of travel.  Mapped
+  proportionally, `WAVE` 0..3 would need a quarter of the dial per value;
+  counted in sixteenths (rgntsynth's `kStepQuantum`) the rule assumed a detent
+  moves the number by 64, and on the instrument it moves by one or two — so
+  both left `WAVE` needing dozens of turns before anything changed.  A position
+  repeated unchanged is a panel redraw, not a turn, and the ends of the travel
+  are the parameter's own minimum and maximum.  The readout follows the value's
+  position, not the encoder's.
+- The value's words come from the loaded module (`ts_module_t.param_str`), not
+  from the host's header, which was written before the module was chosen: the
+  module answers with the longest spelling that fits the room it is given, so a
+  slot reads `WAV Sqr` where the compiled unit has room for `Square` and the
+  host has three characters of name to spare.
 - Knob moves are applied on the render thread, never in the `unit_set_param_*`
   callback.
 
