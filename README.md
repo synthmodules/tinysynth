@@ -55,6 +55,10 @@ wrap/logue/                hand-written drumlogue / microKORG2 ABIs
 wrap/drumlogue/unit.c      generic drumlogue synth unit
 wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
 wrap/generic/              compile-in adapter for other platforms
+logue/host/                ELF loader and slot engine for the file host
+logue/tshost_drumlogue/    drumlogue unit that loads a module from userfs
+logue/tshost_microkorg2/   microKORG2 unit that loads a module from userfs
+logue/test/                drives both hosts against real modules (qemu-arm)
 tools/ts-new.sh            scaffold script
 ```
 
@@ -136,7 +140,6 @@ make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
 make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
 make dist MODULE=tiny             # everything the toolchains allow
 ```
-
 `CROSS_COMPILE` is a *directory* prefix, so the default triple stays intact:
 `make armhf CROSS_COMPILE=/opt/cross/bin/`.  Or name a compiler directly:
 `ARMHF_CC=/opt/cross/bin/arm-linux-gnueabihf-gcc`.
@@ -211,6 +214,61 @@ The device's own value column was measured at eight characters (regine's
 `nfxhost_platform.h`), so a longer readout is ellipsised on the instrument
 although regine's panel draws it whole.  A module whose names must be readable
 on the hardware's own display should keep the name and value inside that.
+
+## Host unit: a module loaded from the device filesystem
+
+`wrap/drumlogue` and `wrap/microkorg2` compile one module into the unit.  The
+**host unit** in `logue/tshost_*` is the other arrangement, after regine's
+`rgntsynth`: one unit that scans a directory at init and lets the panel pick
+which `.synthmodule` to run.
+
+- **UNIT** is knob 1.  Its readout is the loaded module's own name, taken from
+  the file, not the filename.
+- Every later knob is one of the module's parameters, named and ranged by the
+  file.  drumlogue pages hold four knobs, so UNIT plus three blanks and then
+  P 1 .. P 9 from page 2; microKORG2 pages hold three and five, so UNIT plus
+  two blanks and then P 1 .. P 9.  A slot the loaded module does not declare
+  reads `---`.
+- Selecting a module seeds every slot from the module's declared `init`, and a
+  fresh part's replay window is read as "nothing stored here" so it does not
+  overwrite those defaults with zeros.
+- Knob moves are applied on the render thread, never in the `unit_set_param_*`
+  callback.
+
+The scanned directory is the device's userfs Programs directory:
+`/var/lib/drumlogued/userfs/Programs` on the drumlogue and
+`/var/lib/microkorgd/userfs/Programs` on the microKORG2 — the same paths
+regine's `regroove_paths.h` gives.  `TINYSYNTH_DIR` overrides it, which is how
+the test and a desktop `dlhost`/`mkhost` run use them.
+
+The unit itself installs like any other: the drumlogue's `Units/` directory,
+or logue-cli or the Editor on the microKORG2.  The `.synthmodule` files go in
+Programs.  The
+drumlogue's userfs export is flat — a module written to a subdirectory of
+Programs is written and simply invisible — so every module sits beside every
+other file there.
+
+The loader (`logue/host/ts_elf.c`) maps the module itself instead of calling
+`dlopen`, whose presence on the device is not proven.  A module needs no
+symbols and no library references, so the loader only has to copy its
+`PT_LOAD` segments, apply `R_ARM_RELATIVE` fixups, flush the instruction cache
+and look up `ts_module` through `DT_GNU_HASH`.  Any other relocation type is
+refused rather than guessed at.
+
+```sh
+bash logue/build-drumlogue.sh      # bin/tshost.drmlgunit (SDK Docker image)
+bash logue/build-microkorg2.sh     # bin/tshost.mk2unit
+bash logue/test/run.sh             # both, under qemu-arm, against real modules
+```
+
+The build scripts run the logue SDK's own Makefile with the standard
+`ghcr.io/gbraad-logue/logue-sdk/dev-env` toolchain, so the output links
+against the device's glibc.  `.github/workflows/build-units.yml` runs the same
+two scripts on every push and uploads `bin/`.
+
+The test proves the file is found, mapped, relocated and driven through the
+unit's entry points.  It cannot prove the instrument's loader accepts the
+unit, and qemu cannot see a stale instruction cache — the board is the verdict.
 
 ## License
 

@@ -3,3 +3,8 @@ build/
 *.drmlgunit
 *.mk2unit
 *.wav
+
+# The logue SDK's own Makefile is copied into each unit directory by
+# logue/build-*.sh; it is the SDK's file, not this repository's.
+logue/tshost_*/Makefile
+.dep/

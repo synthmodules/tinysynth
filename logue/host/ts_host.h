@@ -1,0 +1,122 @@
+/*
+ * ts_host.h - what a logue host unit keeps between the UNIT knob and audio.
+ *
+ * The unit scans the device's userfs Programs directory once, at init, and
+ * reads each .synthmodule's own
+ * name and parameter table out of the file.  Selecting a file loads it into
+ * the memory the unit already owns; the nine slots below are mapped onto that
+ * module's parameters and pushed to it on the render thread.
+ *
+ * Nothing here is platform-specific: the drumlogue and microKORG2 unit.c files
+ * differ only in where the slots sit in the header and how they render.
+ *
+ * MIT License.  Copyright (c) 2026 Gerard Braad.
+ */
+#ifndef TS_HOST_H
+#define TS_HOST_H
+
+#include <stdint.h>
+
+#include "tinysynth.h"
+
+/* Only reached when neither set_dir nor TINYSYNTH_DIR named anything: both
+ * unit.c files name their platform's userfs path at init. */
+#define TS_HOST_DIR_DEFAULT "/Programs"
+#define TS_HOST_MAX_FILES   32
+#define TS_HOST_PATH_LEN    128
+#define TS_HOST_NAME_LEN    16
+#define TS_HOST_SLOTS       ((int)TS_MAX_PARAMS)
+/* A copy of the module's descriptor, because the strings it points at live in
+ * a mapping that is unmapped when the next module loads. */
+typedef struct {
+    char    name[TS_HOST_NAME_LEN];
+    int16_t min;
+    int16_t max;
+    int16_t center;
+    int16_t init;
+    uint8_t type;
+} ts_host_param_t;
+
+typedef struct {
+    char            path[TS_HOST_PATH_LEN];
+    char            name[TS_HOST_NAME_LEN];
+    uint8_t         num_params;
+    ts_host_param_t params[TS_MAX_PARAMS];
+} ts_host_entry_t;
+
+/* The directory scanned.  Each unit names its platform's userfs Programs
+ * directory at init (the drumlogue's is /var/lib/drumlogued/userfs/Programs,
+ * the microKORG2's /var/lib/microkorgd/userfs/Programs -- regine's regroove
+ * paths, verified on hardware).  TINYSYNTH_DIR overrides it, so the same unit
+ * can be driven from a desktop build of dlhost/mkhost or from the test. */
+void ts_host_set_dir(const char *dir);
+const char *ts_host_dir(void);
+
+/* Scan once; returns the number of loadable modules.  A file that is not a
+ * module is left out of the list rather than offered and then refused. */
+int ts_host_scan(void);
+int ts_host_count(void);
+const ts_host_entry_t *ts_host_entry(int index);
+
+/* Which module the UNIT knob is on, or -1. */
+int ts_host_selected(void);
+
+/* Load entry `index` and reset the instance to its declared defaults.  The
+ * slot positions are seeded from the file's own descriptor.  Returns 0 when
+ * the file cannot be loaded. */
+int ts_host_select(int index);
+
+/* The UNIT knob's own value: clamped to the files found, -1 when there are
+ * none.  Selecting starts a replay window (see ts_host_slot_set). */
+void ts_host_unit_set(int32_t value);
+
+void ts_host_deselect(void);
+
+/* The loaded module and its instance, for the platform's render path. */
+const ts_module_t *ts_host_module(void);
+void *ts_host_instance(void);
+int ts_host_ready(void);
+
+/* Platform constants: the knob's declared maximum (1000 on the drumlogue,
+ * 1023 on the microKORG2) and whether the module's envelope is bypassed
+ * (microKORG2 owns the envelope, the drumlogue does not). */
+void ts_host_set_slot_max(int32_t max);
+void ts_host_set_env_bypass(int bypass);
+void ts_host_set_samplerate(uint32_t samplerate);
+
+/* The declared position of a slot nobody has touched.  A part's replay lands
+ * between the UNIT push and the first block; within that window this value is
+ * read as "the part has nothing stored here" and the module's own default
+ * stands, which is what stops a fresh part from zeroing every knob. */
+#define TS_HOST_SLOT_DECL_INIT 0
+
+/* Record a knob position.  Ignored inside the replay window when it equals the
+ * declared init; otherwise the value is applied to the module on the render
+ * thread, never from the callback that delivered it. */
+void ts_host_slot_set(int slot, int32_t pos);
+
+/* The last position a slot was given (or seeded with). */
+int32_t ts_host_slot_get(int slot);
+
+/* Put every slot where the loaded file's defaults say.  Called after a select
+ * and at unit_init, so the runtime can read the values back and a part can
+ * store them. */
+void ts_host_slots_seed(void);
+
+/* Apply the parameters the knobs have changed, at the top of a render. */
+void ts_host_flush(void);
+
+/* Close the replay window; the first block has been rendered. */
+void ts_host_end_replay(void);
+
+/* Knob position -> the module's native value, clamped to its range. */
+int32_t ts_host_pos_to_value(int slot, int32_t pos);
+
+/* "<param name> <native value>" for the panel, or "---" for a slot the loaded
+ * module has no parameter in. */
+const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len);
+
+/* The loaded module's own name, for the UNIT slot's readout. */
+const char *ts_host_unit_readout(int32_t value);
+
+#endif /* TS_HOST_H */
