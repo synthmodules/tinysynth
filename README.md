@@ -196,11 +196,13 @@ and a host checks `struct_size >= sizeof(ts_module_t)` before using the vtable.
   The 64-bit multiplies are at control rate (note increments, fractional
   pitch), not in the sample loop.  No libm and no libc are required.
 
-Both logue wrappers answer `unit_get_param_str_value` with the parameter's name
-and its value — `"CUTOFF 64"`, `"WAVE Saw"` — the same shape regine's `rgkphost`
-units give their hosted FX slots.  A panel draws that string instead of the
-number, so it is the only place the name can come from.  Values above 127 and
-negative ranges are written in full; the range is whatever the module declared.
+Both compiled logue wrappers answer `unit_get_param_str_value` with the value
+alone — `"64"`, `"Saw"` — because the knob's name is already in the
+`unit_header` row, generated from the module's `config.h`.  Prefixing the name
+there printed it twice, once by the panel from the header and once by the
+wrapper, and left the narrow value column with no room for the value.  Values
+above 127 and negative ranges are written in full; the range is whatever the
+module declared.
 
 A logue device asks for that string only when the parameter is declared
 `k_unit_param_type_strings`; for every other type it formats the value itself
@@ -210,10 +212,11 @@ still what `ts_module()` reports, so a host that is not a logue device keeps
 it.  On microKORG2 the readout is the module's value, not the published 0..1000
 knob position, and it is already right before `unit_init` has run.
 
-The device's own value column was measured at eight characters (regine's
-`nfxhost_platform.h`), so a longer readout is ellipsised on the instrument
-although regine's panel draws it whole.  A module whose names must be readable
-on the hardware's own display should keep the name and value inside that.
+The host units are the exception: their header can only label a slot `P 1`, so
+the hosted module's name has to travel in the string.  They follow rgntsynth's
+budget — the device's value column is eight characters (regine's
+`nfxhost_platform.h`), at most three of them the name — and drop the name
+entirely when the value needs the column.  See `ts_host_slot_readout`.
 
 ## Host unit: a module loaded from the device filesystem
 

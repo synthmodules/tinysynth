@@ -112,7 +112,9 @@ void ts_host_end_replay(void);
 /* Knob position -> the module's native value, clamped to its range. */
 int32_t ts_host_pos_to_value(int slot, int32_t pos);
 
-/* "<param name> <native value>" for the panel, or "---" for a slot the loaded
+/* "NAME <native value>" for the panel -- the module's name in at most three
+ * characters, and dropped when the value needs the device's eight-character
+ * column, as rgntsynth's slot readout does -- or "---" for a slot the loaded
  * module has no parameter in. */
 const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len);
 

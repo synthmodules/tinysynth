@@ -146,13 +146,16 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
     return id < (uint8_t)unit_header.num_params ? unit_header.params[id].init : 0;
 }
 
-/* The readout the panel draws under the knob: the parameter's name and the
- * value, as regine's rgkphost units do -- the string replaces the number, so
- * the name has to be in it. */
+/* The string replaces the value, not the knob's label: unit_header.params[id]
+ * already carries the name, generated from the module's config.h, and the
+ * panel draws it beside the knob.  Prefixing the name here printed it twice
+ * and left the narrow value column with no room for the value.  A host unit
+ * cannot do this -- its header labels are only "P 1" -- which is why
+ * ts_readout() still exists for logue/host/. */
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
     if (id >= (uint8_t)TS_P_COUNT) return 0;
-    return ts_readout(s_str[id], sizeof s_str[id], unit_header.params[id].name,
-                      value, TS_PARAM_STR(id, value));
+    return ts_value_str(s_str[id], sizeof s_str[id], value,
+                        TS_PARAM_STR(id, value));
 }
 
 TS_UNIT_EXPORT const uint8_t *unit_get_param_bmp_value(uint8_t id, int32_t value) {

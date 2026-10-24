@@ -423,9 +423,25 @@ void ts_host_end_replay(void) {
 
 /* --------------------------------------------------------------- readouts -- */
 
+/* The device draws a parameter string in eight characters, and the slot's
+ * header label ("P 1") says nothing about the hosted module, so the module's
+ * name has to travel in the string.  Three characters of name, a space, and
+ * the value is the budget rgntsynth (kSlotDisplayWidth / kSlotNameMax) and
+ * rgplhost use; a value that needs the whole column takes it, and the name is
+ * dropped rather than cut into the value.  The decision is made from the
+ * widest value the parameter can produce, not from the current one, or the
+ * name would appear and disappear as the knob turned. */
+#define TS_HOST_STR_WIDTH 8u
+#define TS_HOST_STR_NAME  3u
+
 const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len) {
     const ts_host_entry_t *e = selected_entry();
     const ts_host_param_t *p;
+    char value[TS_READOUT_LEN];
+    char lo[TS_READOUT_LEN];
+    char hi[TS_READOUT_LEN];
+    char name[TS_HOST_STR_NAME + 1u];
+    size_t widest, n;
 
     if (!buf || len == 0u) return buf;
     if (!e || slot < 0 || slot >= (int)e->num_params) {
@@ -433,7 +449,26 @@ const char *ts_host_slot_readout(int slot, int32_t pos, char *buf, uint32_t len)
         return buf;
     }
     p = &e->params[slot];
-    return ts_readout(buf, len, p->name, ts_host_pos_to_value(slot, pos), NULL);
+    ts_value_str(value, sizeof value, ts_host_pos_to_value(slot, pos), NULL);
+    ts_value_str(lo, sizeof lo, p->min, NULL);
+    ts_value_str(hi, sizeof hi, p->max, NULL);
+    widest = strlen(lo);
+    if (strlen(hi) > widest) widest = strlen(hi);
+
+    if (widest + 1u + TS_HOST_STR_NAME > TS_HOST_STR_WIDTH) {
+        snprintf(buf, len, "%s", value);
+        return buf;
+    }
+    n = strlen(p->name);
+    if (n > TS_HOST_STR_NAME) n = TS_HOST_STR_NAME;
+    memcpy(name, p->name, n);
+    name[n] = '\0';
+    while (n > 0u && name[n - 1u] == ' ') name[--n] = '\0';
+    if (n == 0u)
+        snprintf(buf, len, "%s", value);
+    else
+        snprintf(buf, len, "%s %s", name, value);
+    return buf;
 }
 
 const char *ts_host_unit_readout(int32_t value) {

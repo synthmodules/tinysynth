@@ -53,6 +53,28 @@ static const char *readout(int slot) {
     return unit_get_param_str_value(id, unit_get_param_value(id));
 }
 
+/* The host's readout rule: three characters of the module's parameter name
+ * when the widest value leaves room in the eight-character column, else the
+ * value alone. */
+static void want_slot(char *out, size_t size, const ts_host_param_t *p,
+                      int32_t value) {
+    char   name[4];
+    size_t n;
+    int    wmin = snprintf(NULL, 0, "%d", (int)p->min);
+    int    wmax = snprintf(NULL, 0, "%d", (int)p->max);
+    int    widest = wmin > wmax ? wmin : wmax;
+
+    if (widest + 1 + 3 > 8) {
+        snprintf(out, size, "%d", (int)value);
+        return;
+    }
+    snprintf(name, sizeof name, "%.3s", p->name);
+    n = strlen(name);
+    while (n > 0u && name[n - 1u] == ' ') name[--n] = '\0';
+    if (n == 0u) snprintf(out, size, "%d", (int)value);
+    else snprintf(out, size, "%s %d", name, (int)value);
+}
+
 static int lane_loud(const float *buf, uint32_t lane) {
     uint32_t n;
 
@@ -99,8 +121,7 @@ int main(void) {
 
     e = ts_host_entry(tiny_index);
     for (i = 0; i < (int)e->num_params && i < TH_SLOTS; i++) {
-        snprintf(want, sizeof want, "%s %d", e->params[i].name,
-                 (int)e->params[i].init);
+        want_slot(want, sizeof want, &e->params[i], e->params[i].init);
         printf("P %d: %s\n", i + 1, readout(i));
         check_text(readout(i), want, "the slot starts at the module's default");
     }

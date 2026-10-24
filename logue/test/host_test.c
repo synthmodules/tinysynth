@@ -32,6 +32,8 @@ extern void    unit_set_param_value(uint8_t, int32_t);
 extern int32_t unit_get_param_value(uint8_t);
 extern const char *unit_get_param_str_value(uint8_t, int32_t);
 extern void    unit_note_on(uint8_t, uint8_t);
+extern void    unit_gate_on(uint8_t);
+extern void    unit_gate_off(void);
 
 static int failures;
 
@@ -55,6 +57,29 @@ static void check_text(const char *got, const char *want, const char *what) {
 static const char *readout(int slot) {
     uint8_t id = (uint8_t)(TH_SLOT_FIRST + slot);
     return unit_get_param_str_value(id, unit_get_param_value(id));
+}
+
+/* What the host must answer: the module's name in at most three characters
+ * when the widest value leaves room in the device's eight-character column,
+ * otherwise the value alone.  Written from the rule, not from the host, so a
+ * change to the budget fails here. */
+static void want_slot(char *out, size_t size, const ts_host_param_t *p,
+                      int32_t value) {
+    char   name[4];
+    size_t n;
+    int    wmin = snprintf(NULL, 0, "%d", (int)p->min);
+    int    wmax = snprintf(NULL, 0, "%d", (int)p->max);
+    int    widest = wmin > wmax ? wmin : wmax;
+
+    if (widest + 1 + 3 > 8) {
+        snprintf(out, size, "%d", (int)value);
+        return;
+    }
+    snprintf(name, sizeof name, "%.3s", p->name);
+    n = strlen(name);
+    while (n > 0u && name[n - 1u] == ' ') name[--n] = '\0';
+    if (n == 0u) snprintf(out, size, "%d", (int)value);
+    else snprintf(out, size, "%s %d", name, (int)value);
 }
 
 static int audible(const float *buf, uint32_t frames) {
@@ -108,12 +133,10 @@ int main(void) {
     /* Every slot names its parameter and shows the module's declared default,
      * not the bottom of the knob's travel.  This is what a fresh part stores. */
     for (i = 0; i < (int)e->num_params && i < TH_SLOTS; i++) {
-        snprintf(want, sizeof want, "%s %d", e->params[i].name,
-                 (int)e->params[i].init);
+        want_slot(want, sizeof want, &e->params[i], e->params[i].init);
         printf("P %d: %s\n", i + 1, readout(i));
-        check(strncmp(readout(i), e->params[i].name,
-                      strlen(e->params[i].name)) == 0,
-              "the slot readout starts with the module's parameter name");
+        check(strlen(readout(i)) <= 8u,
+              "the slot readout fits the device's eight-character column");
         check_text(readout(i), want, "the slot starts at the module's default");
     }
 
@@ -121,6 +144,19 @@ int main(void) {
     if (e->num_params < TH_SLOTS)
         check_text(readout((int)e->num_params), "---",
                    "a slot the module has no parameter for is inert");
+
+    /* The drumlogue's own keys and its sequencer send a gate, and a unit that
+     * exports unit_gate_on is sent no note with a sequencer step instead (the
+     * SDK says so; the note would be 0xFF otherwise).  A gate carries velocity
+     * and nothing else, so this is the only event a programmed part produces:
+     * if the host does not pass it to the module, the sequencer is silent
+     * while MIDI keys still play.  Checked before any note_on so the sound
+     * cannot be the keyboard's. */
+    unit_gate_on(127);
+    memset(out, 0, sizeof out);
+    unit_render(NULL, out, TS_MAX_FRAMES);
+    check(audible(out, TS_MAX_FRAMES), "a sequencer gate with no note is audible");
+    unit_gate_off();
 
     /* The module is audible at its defaults, once a note is on. */
     unit_note_on(60, 127);
@@ -132,15 +168,13 @@ int main(void) {
      * zeros mean "nothing stored", so the module's defaults must stand. */
     unit_set_param_value(TH_UNIT_PARAM, tiny_index);
     unit_set_param_value((uint8_t)(TH_SLOT_FIRST + 1), TH_SLOT_INIT);
-    snprintf(want, sizeof want, "%s %d", e->params[1].name,
-             (int)e->params[1].init);
+    want_slot(want, sizeof want, &e->params[1], e->params[1].init);
     check_text(readout(1), want, "a replayed zero keeps the module's default");
     unit_render(NULL, out, TS_MAX_FRAMES);
 
     /* After the first block a zero is a knob at the bottom of its travel. */
     unit_set_param_value((uint8_t)(TH_SLOT_FIRST + 1), TH_SLOT_INIT);
-    snprintf(want, sizeof want, "%s %d", e->params[1].name,
-             (int)e->params[1].min);
+    want_slot(want, sizeof want, &e->params[1], e->params[1].min);
     check_text(readout(1), want, "after the window a zero is a knob");
 
     /* A knob change reaches the loaded module, on the render thread. */
@@ -155,8 +189,7 @@ int main(void) {
           "the knob reached the module's own parameter");
 
     /* The readout follows the knob. */
-    snprintf(want, sizeof want, "%s %d", e->params[1].name,
-             (int)e->params[1].max);
+    want_slot(want, sizeof want, &e->params[1], e->params[1].max);
     check_text(readout(1), want, "the readout follows the knob");
 
     /* Switching modules re-seeds every slot from the new file. */
@@ -166,8 +199,7 @@ int main(void) {
     check_text(unit_get_param_str_value(TH_UNIT_PARAM, drums_index), "Drums",
                "the readout followed the module");
     e = ts_host_entry(drums_index);
-    snprintf(want, sizeof want, "%s %d", e->params[0].name,
-             (int)e->params[0].init);
+    want_slot(want, sizeof want, &e->params[0], e->params[0].init);
     check_text(readout(0), want, "the new module's defaults are seeded");
 
     unit_teardown();

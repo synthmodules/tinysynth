@@ -6,9 +6,11 @@
  * so they cannot share a binary; this source builds the descriptor for
  * whichever one is compiled in.
  *
- * unit_get_param_str_value() is what the panel draws under a knob, and the
- * string REPLACES the number.  It must therefore name the parameter, not just
- * answer its value -- "CUTOFF 64", not "64".
+ * unit_get_param_str_value() is what the panel draws where the value goes:
+ * the string REPLACES the number, and the knob's name is drawn from the
+ * unit_header row beside it.  So the answer is the value alone -- "64",
+ * "Saw" -- and the name must be in the header, which is generated from the
+ * module's config.h.  Repeating the name here printed it twice on the panel.
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
@@ -50,25 +52,18 @@ static void check(int ok, uint8_t id, const char *what) {
 /* `published` is what the host asks about; `native` is what the module
  * declared, which is the value the readout must show. */
 static void expect(uint8_t id, int32_t published, int32_t native) {
-    const unit_param_t *p = &unit_header.params[id];
-    const char         *s = unit_get_param_str_value(id, published);
-    const char         *text = TS_PARAM_STR(id, native);
-    char                want[TS_READOUT_LEN];
-    char                num[16];
-    size_t              n = strlen(p->name);
+    const char *s = unit_get_param_str_value(id, published);
+    const char *text = TS_PARAM_STR(id, native);
+    char        want[TS_READOUT_LEN];
 
     check(s != 0, id, "returns a string");
     if (!s) return;
-    check(strncmp(s, p->name, n) == 0, id, "starts with the parameter name");
-    check(s[n] == ' ', id, "name is followed by a space");
-
-    if (text) {
-        snprintf(want, sizeof want, "%s %s", p->name, text);
-    } else {
-        snprintf(num, sizeof num, "%d", (int)native);
-        snprintf(want, sizeof want, "%s %s", p->name, num);
-    }
-    check(strcmp(s, want) == 0, id, "name and value");
+    if (text)
+        snprintf(want, sizeof want, "%s", text);
+    else
+        snprintf(want, sizeof want, "%d", (int)native);
+    check(strcmp(s, want) == 0, id,
+          "the value alone, because the header names the knob");
 }
 
 static unit_runtime_desc_t make_desc(void) {
@@ -109,8 +104,16 @@ int main(void) {
      * on microKORG2 the published 0..1000 knob position is NOT it. */
     m = ts_module();
     check(m != 0 && m->num_params == TS_P_COUNT, 0, "module table matches");
-    for (i = 0; i < TS_P_COUNT; i++)
+    for (i = 0; i < TS_P_COUNT; i++) {
+        /* The knob's name is not hand-written anywhere: ts_config.h expands
+         * the module's one TS_MODULE_PARAMS list into both tables, so a
+         * parameter cannot be called one thing on the header and another in
+         * the DSP.  The readout below depends on this, since it no longer
+         * repeats the name. */
+        check(strcmp(unit_header.params[i].name, m->params[i].name) == 0, i,
+              "the header row carries the module's own parameter name");
         expect(i, unit_header.params[i].init, m->params[i].init);
+    }
 
     d = make_desc();
     if (unit_init(&d) != 0) {

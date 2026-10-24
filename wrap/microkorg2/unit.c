@@ -224,17 +224,19 @@ TS_UNIT_EXPORT int32_t unit_get_param_value(uint8_t id) {
     return id < (uint8_t)unit_header.num_params ? unit_header.params[id].init : 0;
 }
 
-/* The readout the panel draws under the knob: the parameter's name and the
- * module's own value, not the published 0..1000 knob position -- the same
- * spelling the rgkphost units give their FX slots. */
+/* The string replaces the value; the name is already in the header row, which
+ * this wrapper generated from the module's config.h, and the panel draws it
+ * beside the knob.  Prefixing it here printed it twice and squeezed the
+ * value.  The value shown is the module's own, not the published 0..1000
+ * knob position. */
 TS_UNIT_EXPORT const char *unit_get_param_str_value(uint8_t id, int32_t value) {
     const ts_module_t *m = ts_module();
     int32_t native = value;
 
     if (id >= (uint8_t)TS_P_COUNT) return 0;
     if (m && id < m->num_params) native = ts_core_value(&m->params[id], value);
-    return ts_readout(s_str[id], sizeof s_str[id], unit_header.params[id].name,
-                      native, TS_PARAM_STR(id, native));
+    return ts_value_str(s_str[id], sizeof s_str[id], native,
+                        TS_PARAM_STR(id, native));
 }
 
 TS_UNIT_EXPORT const uint8_t *unit_get_param_bmp_value(uint8_t id, int32_t value) {

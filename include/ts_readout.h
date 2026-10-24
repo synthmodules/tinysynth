@@ -1,13 +1,21 @@
 /*
- * ts_readout.h - "NAME value" strings for the logue wrappers.
+ * ts_readout.h - the strings the logue wrappers return for a parameter.
  *
  * The drumlogue and microKORG2 panels draw the string a unit returns from
- * unit_get_param_str_value(), and that string replaces the number they would
- * have formatted themselves.  Returning the value alone loses which parameter
- * it belongs to as soon as the panel shows one knob at a time -- a hosted
- * effect's FX slot has exactly this problem, and rgkphost answers it with
- * "PAT 2" rather than "2".  These wrappers do the same with the module's own
- * parameter names: "CUTOFF 64", "WAVE Saw".
+ * unit_get_param_str_value(), and that string replaces the **value**; the
+ * parameter's name is drawn from the unit_header row the string belongs to.
+ * The two shapes below exist because a unit is either of two things:
+ *
+ *   - ts_value_str(): a compiled unit, whose header was generated from the
+ *     module's config.h.  The header already names the knob, so the string is
+ *     the value alone -- "64", "Saw".  Prefixing the name here printed it
+ *     twice, once by the panel from the header and once by us, and spent the
+ *     narrow value column on a word that is already on screen.
+ *
+ *   - ts_readout(): a host unit, whose header can only say "P 1" because the
+ *     hosted module is not known until it is loaded.  There the name has to
+ *     travel in the string -- "CUT 64" -- the way rgkphost and rgntsynth's
+ *     slot readouts do.  See ts_host_slot_readout() for the width budget.
  *
  * Freestanding: no libc, so no snprintf.  A module's TS_PARAM_STR() may supply
  * the value's words; otherwise it is written in decimal.
@@ -44,6 +52,23 @@ static inline uint32_t ts_put_dec(char *out, uint32_t len, int32_t value) {
     } while (v != 0u);
     while (n != 0u && i < len) out[i++] = tmp[--n];
     return i;
+}
+
+/* Write just the value into out and return it: for a compiled unit, whose
+ * header row already carries the parameter's name. */
+static inline const char *ts_value_str(char *out, uint32_t len, int32_t value,
+                                       const char *value_text) {
+    uint32_t n = 0;
+
+    if (!out || len == 0u) return out;
+    len -= 1u;
+    if (value_text && value_text[0]) {
+        while (*value_text && n < len) out[n++] = *value_text++;
+    } else {
+        n += ts_put_dec(out + n, len - n, value);
+    }
+    out[n] = '\0';
+    return out;
 }
 
 /* Write "<name> <value>" into out and return it.  A non-empty value_text is
