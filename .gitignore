@@ -2,6 +2,10 @@ build/
 *.synthmodule
 *.drmlgunit
 *.mk2unit
+# logue SDK v1 packages: one per device, from the same source.
+*.ntkdigunit
+*.prlgunit
+*.mnlgxdunit
 *.wav
 
 # The logue SDK's own Makefile is copied into each unit directory by

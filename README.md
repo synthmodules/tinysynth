@@ -54,7 +54,13 @@ test/wrap_str_test.c       the wrappers' panel readout strings
 wrap/logue/                hand-written drumlogue / microKORG2 ABIs
 wrap/drumlogue/unit.c      generic drumlogue synth unit
 wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
+wrap/v1/unit.c             generic logue SDK v1 oscillator (NTS-1 mkI, ...)
 wrap/generic/              compile-in adapter for other platforms
+logue/v1/                  the SDK v1 Makefile and project definition
+logue/build-v1.sh          builds the three v1 packages in the SDK container
+test/v1/userosc.h          stand-in for the SDK's <userosc.h>, for the test
+test/v1_test.c             the v1 wrapper against a module, natively
+tools/v1-manifest.c        manifest.json from a module's config.h
 logue/host/                ELF loader and slot engine for the file host
 logue/tshost_drumlogue/    drumlogue unit that loads a module from userfs
 logue/tshost_microkorg2/   microKORG2 unit that loads a module from userfs
@@ -143,6 +149,8 @@ make armhf MODULE=tiny            # 32-bit armhf module and host
 make aarch64 MODULE=tiny          # 64-bit arm module
 make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
 make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
+make v1 MODULE=tiny               # bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
+make v1test                       # the v1 wrapper against modules/tiny
 make dist MODULE=tiny             # everything the toolchains allow
 ```
 `CROSS_COMPILE` is a *directory* prefix, so the default triple stays intact:
@@ -224,6 +232,84 @@ budget — the device's value column is eight characters (regine's
 entirely when the value needs the column.  The value's words are asked of the
 loaded module with the room that is left, so the same `Square` is `Sqr` there
 and the long form in a compiled unit.  See `ts_host_slot_readout`.
+
+## logue SDK v1: NTS-1 mkI, prologue, minilogue xd
+
+`wrap/v1/unit.c` is the third compiled wrapper and the one with the least host
+underneath it.  The three v1 devices load an oscillator the same way — a
+64-byte hook table in `.hooks`, seven entry points, a payload linked into 32KB
+at `0x20000000` — and their platform directories differ only in the id that
+table carries and in the package extension.  So one source is built three
+times, once against each platform directory's headers:
+
+```sh
+make v1 MODULE=tiny                       # needs a logue-sdk checkout
+bash logue/build-v1.sh                    # the same, all three devices
+bash logue/build-v1.sh prologue           # one device
+DEV_ID=1920103542 PRG_ID=7 MODULE=drums \
+    bash logue/build-v1.sh                # a second program, same developer
+```
+
+`LOGUE_SDK_PATH` defaults to `~/Projects/logue/logue-sdk`; the build runs in
+`ghcr.io/gbraad-logue/logue-sdk/dev-env:latest` with the SDK mounted read-only
+and `GCC_BIN_PATH=/usr/bin`, because the v1 environments the image ships name a
+toolchain it does not contain.
+
+```
+bin/<module>.ntkdigunit    nutekt-digital   NTS-1 mkI
+bin/<module>.prlgunit      prologue
+bin/<module>.mnlgxdunit    minilogue-xd
+```
+
+There is no `.nts1unit`: the NTS-1 mkI reads the nutekt-digital package.  The
+three payloads are one build of one source and differ in one byte, the
+platform id at offset 8; the build script checks that and reports it.  The
+manifest's `platform` field is the one thing the sources cannot derive, so it
+is rewritten per device in the staged copy.
+
+Unlike the drumlogue and microKORG2 host units (`logue/tshost_*`), a v1 package
+carries the module it plays: these devices give a unit no filesystem to scan
+and 32KB to live in, so `modules/<module>/module.c` is linked with the wrapper
+rather than loaded at run time.
+
+The manifest itself is generated, never checked in: `tools/v1-manifest.c`
+expands the module's `config.h` into `manifest.json`, so the parameter ranges
+a device reads are the ones the wrapper and the compiled units read, not a
+second copy.  Its identity comes from `wrap/v1/ts_v1.h` — dev_id 1920103542,
+shared with the RD1, Birds, Frogs, Hakkuh and Morsen v1 units, and prg_id 6 for
+this one.
+
+What a v1 oscillator does not have shapes the wrapper:
+
+- **Six edit parameters, whatever the module declares.**
+  `TS_V1_PARAM_COUNT` caps the list at six, the manifest declares the same
+  number, and `_hook_param` refuses anything past it rather than folding it
+  onto the shape parameter.  A module that declares more keeps its declared
+  defaults for the rest.
+- **No velocity.** Every note-on is 127.
+- **No tempo, aftertouch or gates.**
+- **Pitch on every block.** The high byte is the note and the low byte the
+  fraction, and the device's glide, bend and vibrato live in it, so it is
+  published to every voice every block rather than once at note-on.
+- **Q31 output.** The module's Q15 sample times 65536; the multiply is not a
+  left shift, because shifting a negative `int32_t` left is undefined and this
+  is the audio path.
+- **The envelope is the module's.** Nothing on these devices owns an amplitude
+  envelope for a user oscillator, so the wrapper sets `set_env_bypass(0)` and
+  the module's own ADSR runs.
+
+`make v1test` builds the wrapper natively against `test/v1/userosc.h` (a
+stand-in at the SDK's values, since the real header pulls in CMSIS and the FPU
+intrinsics) and compares every block it renders with a module instance driven
+directly — defaults, an edit parameter, the six-parameter boundary, the pitch
+fraction, a block longer than `TS_MAX_FRAMES`, and mute.  It runs against
+`modules/tiny` whatever `MODULE` says, because the sixth parameter there is
+SUSTAIN and the seventh RELEASE, which is what makes the cap observable.
+
+That test proves the wrapper, not the package.  Loading the package is a manual
+run on the instrument; regine's `rgnthost_drumlogue` v1 loader suite
+(`test/v1.sh` in that unit) is the only loader here that can place a v1 unit
+off a device, and it is a necessary condition rather than the verdict.
 
 ## Host unit: a module loaded from the device filesystem
 

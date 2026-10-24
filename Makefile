@@ -8,6 +8,8 @@
 #   make aarch64 MODULE=tiny    build/tiny/aarch64/tiny.synthmodule
 #   make drumlogue MODULE=tiny  build/tiny/armhf/tiny.drmlgunit
 #   make mk2 MODULE=tiny        build/tiny/armhf/tiny.mk2unit
+#   make v1 MODULE=tiny         logue SDK v1: bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
+#   make v1test                 the v1 wrapper's checks, against modules/tiny
 #   make dist MODULE=tiny       everything the installed toolchains allow
 #
 # CROSS_COMPILE is a directory prefix, so the default compiler names stay
@@ -18,6 +20,15 @@
 
 MODULE ?= tiny
 MODDIR := modules/$(MODULE)
+
+# The v1 wrapper's check runs against the reference module, whatever MODULE is
+# being worked on: the sixth parameter there is SUSTAIN and the seventh
+# RELEASE, which is what makes the six-parameter cap observable.  See
+# test/v1_test.c.
+V1TEST_MODULE ?= tiny
+# Recursive, so it picks up CFLAGS as it is finally defined rather than as it
+# stands here.
+V1TEST_CFLAGS = $(CFLAGS) -Iinclude -Imodules/$(V1TEST_MODULE) -Iwrap/v1 -Itest/v1
 
 CC            ?= cc
 CROSS_COMPILE ?=
@@ -49,7 +60,7 @@ HDRS    := $(wildcard include/*.h) $(MODDIR)/config.h
 TESTDEF := $(if $(MODTEST),-DTS_HAVE_MODULE_TEST)
 
 .PHONY: all host check strcheck adapter armhf aarch64 drumlogue mk2 dist list new clean
-.PHONY: check-module
+.PHONY: check-module v1 v1test
 
 all: host check strcheck adapter
 
@@ -73,6 +84,15 @@ aarch64: check-module $(A64_DIR)/$(MODULE).synthmodule
 drumlogue: check-module $(ARMHF_DIR)/$(MODULE).drmlgunit
 
 mk2: check-module $(ARMHF_DIR)/$(MODULE).mk2unit
+
+# The logue SDK v1 packages are built in the SDK dev-env container and have no
+# local artifact: build-v1.sh stages, compiles and copies the three into bin/.
+# The argument names a device; omitting it builds all three.
+v1:
+	MODULE=$(MODULE) bash logue/build-v1.sh $(V1_PLATFORM)
+
+v1test: $(HOST_DIR)/v1_test
+	$(HOST_DIR)/v1_test
 
 dist: host adapter armhf aarch64 drumlogue mk2
 
@@ -116,6 +136,17 @@ $(HOST_DIR)/mk2str_test: test/wrap_str_test.c wrap/microkorg2/unit.c $(MODSRC) \
                          $(HDRS) wrap/logue/microkorg2_unit.h | $(HOST_DIR)
 	$(CC) $(CFLAGS) -DTS_NO_EXPORT -DTS_WRAP_MK2 $(INCFLAGS) -Iwrap/logue \
 	    -o $@ test/wrap_str_test.c wrap/microkorg2/unit.c $(MODSRC)
+
+# The v1 wrapper is compiled against the SDK's <userosc.h> on a device;
+# test/v1/userosc.h stands in for it at the SDK's values, so the wrapper itself
+# compiles unmodified off an ARM target.  It is the module's own audio the
+# test compares against, so a module change cannot silently move the baseline.
+$(HOST_DIR)/v1_test: test/v1_test.c test/v1/userosc.h wrap/v1/unit.c \
+                     wrap/v1/ts_v1.h modules/$(V1TEST_MODULE)/module.c \
+                     modules/$(V1TEST_MODULE)/config.h \
+                     $(wildcard include/*.h) | $(HOST_DIR)
+	$(CC) $(V1TEST_CFLAGS) -o $@ test/v1_test.c wrap/v1/unit.c \
+	    modules/$(V1TEST_MODULE)/module.c -lm
 
 $(HOST_DIR)/ts_adapter.o: wrap/generic/ts_adapter.c wrap/generic/ts_adapter.h \
                           include/tinysynth.h | $(HOST_DIR)
