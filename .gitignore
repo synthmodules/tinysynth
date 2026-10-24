@@ -1,0 +1,5 @@
+build/
+*.synthmodule
+*.drmlgunit
+*.mk2unit
+*.wav
