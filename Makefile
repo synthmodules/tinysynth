@@ -6,6 +6,8 @@
 #   make list                   show the modules
 #   make armhf MODULE=tiny      build/tiny/armhf/tiny-armhf.synthmodule
 #   make aarch64 MODULE=tiny    build/tiny/aarch64/tiny-aarch64.synthmodule
+#   make wasm MODULE=tiny       build/tiny/wasm/tiny-wasm.wasm (portable)
+#   make wasmhost WAMR_DIR=...  the WAMR-based host for those files
 #   make drumlogue MODULE=tiny  build/tiny/armhf/tiny.drmlgunit
 #   make mk2 MODULE=tiny        build/tiny/armhf/tiny.mk2unit
 #   make v1 MODULE=tiny         logue SDK v1: bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
@@ -59,6 +61,15 @@ ARMHF_CXX     ?= $(CROSS_COMPILE)arm-linux-gnueabihf-g++
 A64_CC        ?= $(CROSS_COMPILE)aarch64-linux-gnu-gcc
 A64_CXX       ?= $(CROSS_COMPILE)aarch64-linux-gnu-g++
 
+# The portable format needs a clang that can target wasm32 and wasm-ld.  The
+# Emscripten SDK's upstream/bin is enough; no Emscripten runtime or JS glue is
+# used.  Prefer an installed SDK, otherwise use whatever clang is on PATH.
+EMSDK          ?= /opt/emsdk
+WASM_CC        ?= $(if $(wildcard $(EMSDK)/upstream/bin/clang),\
+                    $(EMSDK)/upstream/bin/clang,clang)
+WASM_CXX       ?= $(if $(wildcard $(EMSDK)/upstream/bin/clang++),\
+                    $(EMSDK)/upstream/bin/clang++,clang++)
+
 CFLAGS   ?= -O2 -std=c99 -Wall -Wextra
 PIC      ?= -fPIC
 BUILD    ?= build
@@ -83,10 +94,12 @@ OUT       := $(BUILD)/$(MODULE)
 HOST_DIR  := $(OUT)/host
 ARMHF_DIR := $(OUT)/armhf
 A64_DIR   := $(OUT)/aarch64
+WASM_DIR  := $(OUT)/wasm
 
 HOST_SYNTHMODULE  := $(HOST_DIR)/$(MODULE)-$(HOST_ARCH).synthmodule
 ARMHF_SYNTHMODULE := $(ARMHF_DIR)/$(MODULE)-armhf.synthmodule
 A64_SYNTHMODULE   := $(A64_DIR)/$(MODULE)-aarch64.synthmodule
+WASM_MODULE       := $(WASM_DIR)/$(MODULE)-wasm.wasm
 
 # An hvcc module is a Pure Data patch: patch.pd, hv_ids.h and the hvcc output
 # in hv/.  Its core is C++ (hvcc's C target generates a C++ context), so it is
@@ -142,13 +155,56 @@ HV_CXXFLAGS += $(HV_SIZE)
 HOST_HVOBJS  := $(call hv_objs,$(HOST_DIR))
 ARMHF_HVOBJS := $(call hv_objs,$(ARMHF_DIR))
 A64_HVOBJS   := $(call hv_objs,$(A64_DIR))
+WASM_HVOBJS  := $(call hv_objs,$(WASM_DIR))
 HOST_HVOBJS_MOD  := $(HOST_HVOBJS) $(HOST_DIR)/hv/ts_hv_libc.o
 ARMHF_HVOBJS_MOD := $(ARMHF_HVOBJS) $(ARMHF_DIR)/hv/ts_hv_libc.o
 A64_HVOBJS_MOD   := $(A64_HVOBJS) $(A64_DIR)/hv/ts_hv_libc.o
+WASM_HVOBJS_MOD  := $(WASM_HVOBJS) $(WASM_DIR)/hv/ts_hv_libc.o
 endif
 
+# The wasm module is deliberately feature-constrained: no reference types and
+# no overlong call_indirect table index, which keeps it loadable by the older
+# WAMR builds we have on hand as well as by current runtimes.  It has no
+# imports, so there is no WASI, no libc and no allocator to provide.
+WASM_BASE     := --target=wasm32 -mno-reference-types \
+                 -mno-call-indirect-overlong -nostdlib -ffreestanding \
+                 -fvisibility=hidden -fno-stack-protector
+WASM_CFLAGS   := $(WASM_BASE) -O2 -std=c99
+WASM_HV_SIZE  := -Os -ffunction-sections -fdata-sections -ffast-math \
+                 -fomit-frame-pointer -fstrict-aliasing
+WASM_HV_INC   := $(INCFLAGS) -I$(HV_DIR) -Iwrap/hvcc \
+                 -isystem wrap/wasm/freestanding \
+                 -isystem wrap/hvcc/freestanding \
+                 -include wrap/hvcc/ts_hv_prelude.h
+WASM_HV_CFLAGS   := $(WASM_BASE) $(WASM_HV_SIZE) $(WASM_HV_INC) \
+                    -fno-builtin -Wno-unused-parameter \
+                    -Wno-implicit-fallthrough
+WASM_HV_CXXFLAGS := $(filter-out -std=%,$(WASM_BASE)) $(WASM_HV_SIZE) \
+                    $(WASM_HV_INC) -fno-exceptions -fno-rtti \
+                    -fno-threadsafe-statics -fno-use-cxa-atexit \
+                    -Wno-unused-parameter -Wno-implicit-fallthrough
+WASM_LDFLAGS  := -Wl,--no-entry -Wl,--export-memory -Wl,--gc-sections \
+                 -Wl,--strip-all
+WASM_EXPORTS  := -Wl,--export=ts_wasm_info_ptr \
+                 -Wl,--export=ts_wasm_init -Wl,--export=ts_wasm_reset \
+                 -Wl,--export=ts_wasm_render -Wl,--export=ts_wasm_set_param \
+                 -Wl,--export=ts_wasm_get_param -Wl,--export=ts_wasm_note_on \
+                 -Wl,--export=ts_wasm_note_off \
+                 -Wl,--export=ts_wasm_all_notes_off \
+                 -Wl,--export=ts_wasm_voice_on \
+                 -Wl,--export=ts_wasm_voice_off \
+                 -Wl,--export=ts_wasm_voice_pitch \
+                 -Wl,--export=ts_wasm_pitch_bend \
+                 -Wl,--export=ts_wasm_channel_pressure \
+                 -Wl,--export=ts_wasm_aftertouch \
+                 -Wl,--export=ts_wasm_gate_on \
+                 -Wl,--export=ts_wasm_gate_off \
+                 -Wl,--export=ts_wasm_set_tempo \
+                 -Wl,--export=ts_wasm_set_env_bypass \
+                 -Wl,--export=ts_wasm_param_str
+
 .PHONY: all host check strcheck adapter armhf aarch64 drumlogue mk2 dist list new clean
-.PHONY: check-module v1 v1test nts1mk2 nts1mk2test
+.PHONY: check-module v1 v1test nts1mk2 nts1mk2test wasm wasmhost
 
 all: host check strcheck adapter
 
@@ -168,6 +224,23 @@ adapter: $(HOST_DIR)/ts_adapter.o
 armhf: check-module $(ARMHF_SYNTHMODULE) $(ARMHF_DIR)/tshost
 
 aarch64: check-module $(A64_SYNTHMODULE)
+
+# The portable artifact: no imports, no WASI, one static instance per wasm
+# instance.  Native builds stay the fast path for the instruments.
+wasm: check-module $(WASM_MODULE)
+
+# The WAMR-based host is optional: WAMR is an external runtime, so its source
+# tree and a vmlib built for this host are supplied at build time.
+WAMR_LIB ?= $(WAMR_DIR)/build-linux/libvmlib.a
+ifeq ($(strip $(WAMR_DIR)),)
+wasmhost:
+	@echo "set WAMR_DIR=/path/to/wasm-micro-runtime" >&2
+	@echo "and WAMR_LIB if the library is not at" >&2
+	@echo "  <WAMR_DIR>/build-linux/libvmlib.a" >&2
+	@exit 1
+else
+wasmhost: $(HOST_DIR)/tshost_wasm
+endif
 
 drumlogue: check-module $(ARMHF_DIR)/$(MODULE).drmlgunit
 
@@ -220,10 +293,10 @@ clean:
 $(MODDIR)/config.h:
 	@echo "no module '$(MODULE)' in modules/" >&2; exit 1
 
-$(HOST_DIR) $(ARMHF_DIR) $(A64_DIR):
+$(HOST_DIR) $(ARMHF_DIR) $(A64_DIR) $(WASM_DIR):
 	@mkdir -p $@
 
-$(HOST_DIR)/hv $(ARMHF_DIR)/hv $(A64_DIR)/hv:
+$(HOST_DIR)/hv $(ARMHF_DIR)/hv $(A64_DIR)/hv $(WASM_DIR)/hv:
 	@mkdir -p $@
 
 # --------------------------------------------------------------- native ----
@@ -405,4 +478,42 @@ $(A64_SYNTHMODULE): $(MODSRC) $(HDRS) | $(A64_DIR)
 else
 $(A64_SYNTHMODULE): $(A64_HVOBJS_MOD) $(HDRS) | $(A64_DIR)
 	$(A64_CXX) $(HV_LDFLAGS) -o $@ $(A64_HVOBJS_MOD) -lgcc
+endif
+
+# ----------------------------------------------------------------- wasm ----
+
+# A hand-written module is one C file plus the adapter.  An hvcc module is the
+# generated tree and the same shim the native builds use, with the two C++
+# headers wasm32 has no libc++ for supplied by wrap/wasm/freestanding.
+ifeq ($(HVCC),0)
+$(WASM_MODULE): wrap/wasm/unit.c $(MODSRC) $(HDRS) | $(WASM_DIR)
+	$(WASM_CC) $(WASM_CFLAGS) $(INCFLAGS) $(WASM_LDFLAGS) $(WASM_EXPORTS) \
+	    -o $@ wrap/wasm/unit.c $(MODSRC)
+else
+$(WASM_DIR)/hv/%.o: $(HV_DIR)/%.c $(HDRS) | $(WASM_DIR)/hv
+	$(WASM_CC) $(WASM_HV_CFLAGS) -c -o $@ $<
+
+$(WASM_DIR)/hv/%.o: wrap/hvcc/%.c $(HDRS) | $(WASM_DIR)/hv
+	$(WASM_CC) $(WASM_HV_CFLAGS) -c -o $@ $<
+
+$(WASM_DIR)/hv/%.o: $(HV_DIR)/%.cpp $(HDRS) | $(WASM_DIR)/hv
+	$(WASM_CXX) $(WASM_HV_CXXFLAGS) -c -o $@ $<
+
+$(WASM_DIR)/hv/%.o: wrap/hvcc/%.cpp $(HDRS) | $(WASM_DIR)/hv
+	$(WASM_CXX) $(WASM_HV_CXXFLAGS) -c -o $@ $<
+
+$(WASM_DIR)/hv/unit.o: wrap/wasm/unit.c $(HDRS) | $(WASM_DIR)/hv
+	$(WASM_CC) $(WASM_HV_CFLAGS) -c -o $@ $<
+
+$(WASM_MODULE): $(WASM_DIR)/hv/unit.o $(WASM_HVOBJS_MOD) $(HDRS) | $(WASM_DIR)
+	$(WASM_CXX) $(WASM_BASE) $(WASM_LDFLAGS) $(WASM_EXPORTS) -o $@ \
+	    $(WASM_DIR)/hv/unit.o $(WASM_HVOBJS_MOD)
+endif
+
+ifneq ($(strip $(WAMR_DIR)),)
+$(HOST_DIR)/tshost_wasm: host/tshost_wasm.c wrap/wasm/ts_wasm.h \
+                         include/tinysynth.h | $(HOST_DIR)
+	$(CC) $(CFLAGS) -Iinclude -Iwrap/wasm \
+	    -I$(WAMR_DIR)/core/iwasm/include -o $@ $< $(WAMR_LIB) \
+	    -lm -lpthread -ldl
 endif

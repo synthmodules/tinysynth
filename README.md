@@ -53,6 +53,7 @@ modules/drums/             drum example (GM kick and snare)
 modules/pdwave/            Pure Data example, built with hvcc
 modules/pdnote/            Pure Data example using notein
 host/tshost.c              dlopen host; renders a WAV or prints peak/RMS
+host/tshost_wasm.c         WAMR host for the portable wasm32 format
 test/ts_test.c             generic checks every module passes
 test/wrap_str_test.c       the wrappers' panel readout strings
 wrap/logue/                hand-written drumlogue / microKORG2 / NTS-1 mkII ABIs
@@ -61,6 +62,7 @@ wrap/microkorg2/unit.c     generic microKORG2 oscillator-slot unit
 wrap/nts1mk2/unit.c        generic NTS-1 mkII oscillator unit
 wrap/v1/unit.c             generic logue SDK v1 oscillator (NTS-1 mkI, ...)
 wrap/generic/              compile-in adapter for other platforms
+wrap/wasm/                 wasm32 adapter and the portable module descriptor
 wrap/hvcc/                 Pure Data (hvcc) modules; see its README
 tools/hvcc-module.sh       regenerate an hvcc module's generated tree
 logue/v1/                  the SDK v1 Makefile and project definition
@@ -158,6 +160,7 @@ make check MODULE=tiny            # run the checks
 make strcheck MODULE=tiny         # drumlogue + microKORG2 readout strings
 make armhf MODULE=tiny            # build/tiny/armhf/tiny-armhf.synthmodule
 make aarch64 MODULE=tiny          # build/tiny/aarch64/tiny-aarch64.synthmodule
+make wasm MODULE=tiny             # build/tiny/wasm/tiny-wasm.wasm (portable)
 make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
 make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
 make v1 MODULE=tiny               # bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
@@ -249,6 +252,73 @@ of the framework; `wrap/hvcc/README.md` has the full list.
 
 `tshost` writes to `<out>.tmp` and renames it, so a rejected argument or a
 failed render does not leave an old WAV looking like a new result.
+
+## Portable modules: wasm32
+
+A module can also be built as a small wasm32 file.  It is optional: the
+`.synthmodule` builds above remain the fast native path for the instruments.
+The wasm file exists so the same engine can be embedded in another host
+without a cross compiler, an ELF loader or a platform ABI.
+
+```sh
+make wasm MODULE=tiny
+# build/tiny/wasm/tiny-wasm.wasm
+```
+
+The Makefile uses `/opt/emsdk/upstream/bin/clang` when the Emscripten SDK is
+installed there and falls back to `clang`/`clang++` on `PATH`; override
+`WASM_CC` / `WASM_CXX` for another wasm-capable clang.
+
+The module has **no imports**: no WASI, no libc, no allocator, no host
+callbacks.  It exports one descriptor and a flat set of functions; audio
+stays Q15 in linear memory:
+
+```c
+uint32_t ts_wasm_info_ptr(void);
+int32_t  ts_wasm_init(uint32_t samplerate, uint32_t max_frames);
+void     ts_wasm_render(uint32_t frames);
+void     ts_wasm_note_on(uint32_t note, uint32_t velocity);
+void     ts_wasm_set_param(uint32_t id, int32_t value);
+/* ...see wrap/wasm/ts_wasm.h for the rest */
+```
+
+`ts_wasm_info_ptr()` returns a `ts_wasm_info_t` offset: magic, ABI version,
+name, parameter table, instance and audio buffer offsets.  The descriptor is
+a pointer-free projection of `ts_module_t` because wasm function pointers are
+table indices and strings are linear-memory offsets.  Each wasm instance owns
+one static module instance, so a host that wants two modules creates two
+instances.
+
+The build disables reference types and the overlong `call_indirect` encoding,
+which keeps the file loadable by the older WAMR runtime used in the
+experiments as well as by current runtimes.  Sizes of the four examples,
+stripped:
+
+| module | wasm |
+| --- | ---: |
+| tiny | 11,123 B |
+| drums | 7,585 B |
+| pdwave | 17,947 B |
+| pdnote | 23,538 B |
+
+`make wasmhost` builds `host/tshost_wasm.c` against
+[WAMR](https://github.com/bytecodealliance/wasm-micro-runtime), with the same
+command line as `tshost`:
+
+```sh
+make wasmhost MODULE=tiny \
+    WAMR_DIR=/path/to/wasm-micro-runtime \
+    WAMR_LIB=/path/to/libvmlib.a
+./build/tiny/host/tshost_wasm build/tiny/wasm/tiny-wasm.wasm --list
+./build/tiny/host/tshost_wasm build/tiny/wasm/tiny-wasm.wasm \
+    --param 1=120 --seconds 2 --out out.wav
+```
+
+Verified against the native modules: `tiny` and `drums` render byte-identical
+WAVs; the hvcc examples (`pdwave`, `pdnote`) differ by at most 1 LSB on a few
+samples, with the same peak and RMS (the wasm build drops the native link's
+LTO and has its own float code generation).  The WAMR host is a test/reference
+host, not part of the device units.
 
 ## The loadable ABI
 
