@@ -77,6 +77,19 @@ const ts_module_t *ts_host_module(void);
 void *ts_host_instance(void);
 int ts_host_ready(void);
 
+/* 1 when the loaded file is a portable (wasm) module, and how many calls into
+ * it WAMR has trapped on.  A unit being debugged on the instrument logs both;
+ * nothing else reads them. */
+int ts_host_is_wasm(void);
+unsigned ts_host_failures(void);
+
+/* What the last loaded module cost per 64-frame block with its code and data
+ * warm, in microseconds.  Diagnostic only. */
+uint32_t ts_host_warm_us(void);
+
+/* Why the last file was refused ("" when none was).  Diagnostic only. */
+const char *ts_host_error(void);
+
 /* Platform constants: the knob's declared maximum (1000 on the drumlogue,
  * 1023 on the microKORG2) and whether the module's envelope is bypassed
  * (microKORG2 owns the envelope, the drumlogue does not). */

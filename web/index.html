@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TinySynth</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="components/piano-keyboard.js"></script>
+    <script src="components/pad-knob.js"></script>
+</head>
+<body>
+    <div class="top-banner">
+        <button class="hamburger-button" id="hamburgerBtn" onclick="app.toggleMenu()">☰</button>
+        <div class="banner-title">TinySynth</div>
+    </div>
+
+    <!-- Hamburger Menu -->
+    <div class="menu-overlay" id="menuOverlay" onclick="app.closeMenu()"></div>
+    <div class="menu-panel" id="menuPanel">
+        <button class="menu-close" onclick="app.closeMenu()">×</button>
+        <div class="menu-items">
+            <button class="menu-item" onclick="app.showCredits()">About / Credits</button>
+        </div>
+    </div>
+
+    <!-- Credits Modal -->
+    <div class="modal-overlay" id="creditsOverlay" onclick="app.closeCredits()"></div>
+    <div class="modal" id="creditsModal">
+        <div class="modal-header">
+            <h2>About TinySynth</h2>
+            <button class="modal-close" onclick="app.closeCredits()">×</button>
+        </div>
+        <div class="modal-body">
+            <h3>TinySynth</h3>
+            <p>A host for portable tinysynth modules</p>
+            <p style="margin-top: 20px; font-size: 0.9em; color: #999;">
+                Each module is a small, import-free WebAssembly file. The page
+                reads its descriptor, shows the module's own parameters, and
+                renders it with the Web Audio API. The same file runs on a
+                tinysynth device host built with WAMR.
+            </p>
+
+            <h4 style="margin-top: 30px;">Building a module</h4>
+            <p>From the repository root:</p>
+            <p><code>make wasm MODULE=tiny</code></p>
+            <p>which writes <code>build/tiny/wasm/tiny-wasm.synthmodule</code>.
+               <code>drums</code>, <code>pdwave</code> and <code>pdnote</code>
+               build the same way.</p>
+
+            <h4 style="margin-top: 20px;">The ABI</h4>
+            <ul style="list-style: none; padding: 0; margin-top: 10px; line-height: 1.8;">
+                <li><strong>Descriptor:</strong> ts_wasm_info_ptr()</li>
+                <li><strong>Audio:</strong> Q15 mono, ts_wasm_render()</li>
+                <li><strong>Parameters:</strong> ts_wasm_set/get_param()</li>
+                <li><strong>Imports:</strong> none</li>
+            </ul>
+
+            <h4 style="margin-top: 20px;">Web Runtime</h4>
+            <ul style="list-style: none; padding: 0; margin-top: 10px; line-height: 1.8;">
+                <li><strong>WebAssembly:</strong> Browser-native instantiation</li>
+                <li><strong>Web Audio API:</strong> Real-time audio processing</li>
+                <li><strong>Web MIDI API:</strong> MIDI controller support</li>
+            </ul>
+
+            <p style="margin-top: 30px; font-size: 0.85em; color: #666;">
+                Styling after regine-wasm's Rehost.
+            </p>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- Status & Controls -->
+        <div class="section">
+            <div style="display: flex; gap: 15px; align-items: center; flex-wrap: wrap;">
+                <div class="midi-status" id="midiStatus">MIDI: Not Connected</div>
+                <div class="midi-status" id="audioStatus" style="border-color: #555;">Audio: Ready</div>
+                <div style="margin-left: auto; display: flex; gap: 10px; align-items: center;">
+                    <label style="color: #aaa; font-size: 0.85em;">Master:</label>
+                    <input type="range" id="masterVolume" min="0" max="100" value="80" style="width: 120px;">
+                    <span id="volumeValue" style="color: #800080; font-weight: bold; min-width: 40px;">80%</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modules -->
+        <div class="section drop-target" id="modulesSection">
+            <div class="section-title">Modules</div>
+            <div class="unit-buttons" id="unitButtons">
+                <button class="unit-btn load-btn" id="loadBtn">+ Load module</button>
+            </div>
+            <input type="file" id="fileInput" accept=".synthmodule,.wasm,application/wasm" multiple style="display: none;">
+            <div class="load-status" id="loadStatus">
+                Build a module with <code>make wasm MODULE=tiny</code>, then
+                load <code>build/tiny/wasm/tiny-wasm.synthmodule</code>.
+            </div>
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px;">
+                <span style="color: #666; font-size: 0.85em;">From this checkout:</span>
+                <button class="btn-load" data-src="../build/tiny/wasm/tiny-wasm.synthmodule">Tiny</button>
+                <button class="btn-load" data-src="../build/drums/wasm/drums-wasm.synthmodule">Drums</button>
+                <button class="btn-load" data-src="../build/pdwave/wasm/pdwave-wasm.synthmodule">Pdwave</button>
+                <button class="btn-load" data-src="../build/pdnote/wasm/pdnote-wasm.synthmodule">Pdnote</button>
+            </div>
+            <div class="drop-hint">Drop a .synthmodule file anywhere on this page</div>
+        </div>
+
+        <!-- Selected module panel -->
+        <div class="unit-panel" id="unitPanel" style="display: none;">
+            <div class="panel-header">
+                <h3 id="panelTitle">—</h3>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                    <button class="btn-bypass" id="unloadBtn">Unload</button>
+                    <button class="panel-close" id="panelClose">×</button>
+                </div>
+            </div>
+            <div class="panel-body">
+                <div class="load-section">
+                    <span id="panelMeta" style="color: #666;"></span>
+                </div>
+                <div class="params-section" id="paramsSection">
+                    <div class="placeholder">No module selected</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- On-Screen Keyboard -->
+        <div class="section">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <div style="font-weight: bold; color: #aaa;">On-Screen Keyboard</div>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                    <button id="panicBtn" class="btn-bypass" style="margin-left: 0;">Panic</button>
+                    <button id="octaveDown" style="padding: 4px 10px; background: #2a2a2a; color: #fff; border: 1px solid #333; border-radius: 3px; cursor: pointer;">-</button>
+                    <span id="octaveDisplay" style="color: #800080; font-weight: bold; min-width: 30px; text-align: center;">C3</span>
+                    <button id="octaveUp" style="padding: 4px 10px; background: #2a2a2a; color: #fff; border: 1px solid #333; border-radius: 3px; cursor: pointer;">+</button>
+                </div>
+            </div>
+            <div class="piano-keyboard" id="pianoKeyboard"></div>
+        </div>
+
+        <!-- Footer -->
+        <div style="text-align: center; padding: 20px; color: #666; font-size: 0.85em;">
+            <p>TinySynth — portable modules</p>
+        </div>
+    </div>
+
+    <script src="ts-wasm-loader.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

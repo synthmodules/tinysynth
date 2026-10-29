@@ -6,7 +6,7 @@
 #   make list                   show the modules
 #   make armhf MODULE=tiny      build/tiny/armhf/tiny-armhf.synthmodule
 #   make aarch64 MODULE=tiny    build/tiny/aarch64/tiny-aarch64.synthmodule
-#   make wasm MODULE=tiny       build/tiny/wasm/tiny-wasm.wasm (portable)
+#   make wasm MODULE=tiny       build/tiny/wasm/tiny-wasm.synthmodule (portable)
 #   make wasmhost WAMR_DIR=...  the WAMR-based host for those files
 #   make drumlogue MODULE=tiny  build/tiny/armhf/tiny.drmlgunit
 #   make mk2 MODULE=tiny        build/tiny/armhf/tiny.mk2unit
@@ -99,7 +99,7 @@ WASM_DIR  := $(OUT)/wasm
 HOST_SYNTHMODULE  := $(HOST_DIR)/$(MODULE)-$(HOST_ARCH).synthmodule
 ARMHF_SYNTHMODULE := $(ARMHF_DIR)/$(MODULE)-armhf.synthmodule
 A64_SYNTHMODULE   := $(A64_DIR)/$(MODULE)-aarch64.synthmodule
-WASM_MODULE       := $(WASM_DIR)/$(MODULE)-wasm.wasm
+WASM_MODULE       := $(WASM_DIR)/$(MODULE)-wasm.synthmodule
 
 # An hvcc module is a Pure Data patch: patch.pd, hv_ids.h and the hvcc output
 # in hv/.  Its core is C++ (hvcc's C target generates a C++ context), so it is
@@ -226,7 +226,10 @@ armhf: check-module $(ARMHF_SYNTHMODULE) $(ARMHF_DIR)/tshost
 aarch64: check-module $(A64_SYNTHMODULE)
 
 # The portable artifact: no imports, no WASI, one static instance per wasm
-# instance.  Native builds stay the fast path for the instruments.
+# instance.  Native builds stay the fast path for the instruments.  The file
+# is wasm inside, but carries the .synthmodule name the device's Programs
+# directory expects; -wasm keeps it from replacing the native build of the
+# same module (tiny-armhf.synthmodule, tiny-wasm.synthmodule).
 wasm: check-module $(WASM_MODULE)
 
 # The WAMR-based host is optional: WAMR is an external runtime, so its source

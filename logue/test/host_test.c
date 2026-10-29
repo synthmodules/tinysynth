@@ -16,6 +16,8 @@
  *
  * MIT License.  Copyright (c) 2026 Gerard Braad.
  */
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -32,6 +34,7 @@ extern void    unit_set_param_value(uint8_t, int32_t);
 extern int32_t unit_get_param_value(uint8_t);
 extern const char *unit_get_param_str_value(uint8_t, int32_t);
 extern void    unit_note_on(uint8_t, uint8_t);
+extern void    unit_note_off(uint8_t);
 extern void    unit_gate_on(uint8_t);
 extern void    unit_gate_off(void);
 
@@ -108,6 +111,33 @@ static int audible(const float *buf, uint32_t frames) {
     return 0;
 }
 
+/* More than one thread calls a unit, as the daemon's panel, MIDI and sequencer
+ * callbacks do, while the audio thread renders.  The device has one core and
+ * the audio thread is a deadline task, so nothing in the unit may spin or block
+ * waiting for another thread: a producer that waits for a preempted holder
+ * never lets it run, and the daemon's only audio thread goes with it -- every
+ * track, not one.  The producers below are the three kinds the device has. */
+static volatile int stress_stop;
+
+static void *stress_producer(void *arg) {
+    intptr_t which = (intptr_t)arg;
+
+    while (!stress_stop) {
+        if (which == 0) {
+            unit_gate_on(100);      /* the sequencer step, every step */
+            unit_gate_off();
+        } else if (which == 1) {
+            unit_note_on(60, 100);  /* the keyboard */
+            unit_note_off(60);
+        } else {
+            uint8_t id = (uint8_t)(TH_SLOT_FIRST + (uint8_t)(which & 3));
+            (void)unit_get_param_value(id);          /* the panel's readout */
+            (void)unit_get_param_str_value(id, 0);
+        }
+    }
+    return NULL;
+}
+
 int main(void) {
     unit_runtime_desc_t desc;
     const ts_host_entry_t *e;
@@ -120,6 +150,9 @@ int main(void) {
     desc.api = unit_header.api;
     desc.samplerate = 48000;
     desc.output_channels = 2;
+
+    /* Progress reaches the log even when a later check crashes. */
+    setvbuf(stdout, NULL, _IONBF, 0);
 
     check(unit_init(&desc) == 0, "unit_init");
 
@@ -263,6 +296,31 @@ int main(void) {
     check(ts_host_module()->get_param(ts_host_instance(), 0) ==
               e->params[0].max - 1,
           "one position back from past the end moves the value down by one");
+
+    /* Three producers and the renderer at once.  This is the shape that took
+     * the instrument's audio away: a key (a gate) arriving while the panel was
+     * reading the unit and the audio thread was rendering. */
+    {
+        pthread_t th[3];
+        int t, blocks = 0, sound = 0;
+
+        stress_stop = 0;
+        for (t = 0; t < 3; t++)
+            (void)pthread_create(&th[t], NULL, stress_producer,
+                                 (void *)(intptr_t)t);
+        for (t = 0; t < 3000; t++) {
+            memset(out, 0, sizeof out);
+            unit_render(NULL, out, TS_MAX_FRAMES);
+            if (audible(out, TS_MAX_FRAMES)) sound++;
+            blocks++;
+        }
+        stress_stop = 1;
+        for (t = 0; t < 3; t++) (void)pthread_join(th[t], NULL);
+
+        check(blocks == 3000, "every block under the stress returned");
+        check(sound > 0, "gates and notes played while three threads called "
+                         "the unit");
+    }
 
     /* Switching modules re-seeds every slot from the new file. */
     unit_set_param_value(TH_UNIT_PARAM, drums_index);

@@ -1,9 +1,11 @@
 /*
- * tshost_wasm.c - offline host for a portable .wasm module.
+ * tshost_wasm.c - offline host for a portable module.
  *
  * Same command line as tshost.c, but the module is a wasm32 file with no
  * imports, run by an embedded WAMR interpreter.  This is the "one file, any
  * host" side of the design; the native .synthmodule remains the fast path.
+ * The portable build is named <name>-wasm.synthmodule; this host takes it by
+ * path, so it does not care what it is called.
  *
  * Build (WAMR headers and a vmlib built for the host):
  *   make wasmhost WAMR_DIR=/path/to/wasm-micro-runtime \
@@ -77,7 +79,7 @@ static void wav_header(FILE *f, uint32_t frames, uint32_t sr) {
 
 static void usage(const char *argv0) {
     fprintf(stderr,
-        "usage: %s <module-wasm.wasm> [options]\n"
+        "usage: %s <module-wasm.synthmodule> [options]\n"
         "  --list              print the module's parameter table\n"
         "  --out <file.wav>    render a stereo 16-bit WAV\n"
         "  --note <0..127>     note to play (default 60)\n"

@@ -26,9 +26,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "ts_elf.h"
 #include "ts_readout.h"
+#if defined(TS_HOST_WASM)
+#include "ts_wasm_module.h"
+#endif
 
 #define TS_HOST_SUFFIX ".synthmodule"
 
@@ -41,11 +45,25 @@ static int             s_scanned;
 static char            s_dir[TS_HOST_PATH_LEN];
 static char            s_platform_dir[TS_HOST_PATH_LEN];
 
+/* Why the last file was refused.  Nothing on the panel shows it -- a player
+ * cannot act on it -- but a build that is being debugged on the instrument
+ * can, and "no modules" without a reason is half an answer. */
+static char            s_error[128];
+
 static ts_elf_t       *s_img;
+#if defined(TS_HOST_WASM)
+static ts_wasm_unit_t *s_wasm;
+#endif
 static const ts_module_t *s_mod;
 static void           *s_inst;
 static uint8_t         s_inst_mem[TS_MAX_INSTANCE_BYTES];
 static int             s_selected = -1;
+
+/* Which file the UNIT knob is on.  Changing it opens a file and tears the old
+ * module down, and the render callback may be inside that module at the moment
+ * the knob is delivered, so a load is not done in the callback that asked for
+ * it and not done on the render thread either (see ts_host_unit_set). */
+static int             s_unit = -1;
 
 static int32_t         s_slot_max = 1000;
 static int             s_env_bypass;
@@ -92,6 +110,17 @@ static void copy_text(char *dst, size_t size, const char *src) {
     dst[n] = '\0';
 }
 
+static void set_error(const char *what, const char *detail) {
+    size_t n = (size_t)snprintf(s_error, sizeof s_error, "%s", what ? what : "");
+
+    if (detail && detail[0] != '\0' && n < sizeof s_error)
+        snprintf(s_error + n, sizeof s_error - n, ": %s", detail);
+}
+
+const char *ts_host_error(void) {
+    return s_error;
+}
+
 /* <dir>/<name>, truncated rather than overflowing.  Written out by hand
  * because snprintf cannot be told the bound it needs here, and a directory
  * entry's name is not this unit's to limit. */
@@ -135,7 +164,9 @@ static int module_ok(const ts_module_t *m) {
            m->num_params <= TS_MAX_PARAMS &&
            m->instance_size <= TS_MAX_INSTANCE_BYTES &&
            m->init != NULL && m->reset != NULL &&
-           m->render != NULL && m->render_voice != NULL &&
+           /* render_voice is for oscillator-slot hosts; this file host only
+            * mixes with render(), and a wasm module has no stride render. */
+           m->render != NULL &&
            m->set_param != NULL && m->get_param != NULL &&
            m->set_env_bypass != NULL;
 }
@@ -156,6 +187,25 @@ static const ts_module_t *module_of(const ts_elf_t *img) {
     if (!get) return NULL;
     return get();
 }
+
+#if defined(TS_HOST_WASM)
+/* A portable module is a wasm32 file wearing the .synthmodule name, so it can
+ * sit in Programs beside the native builds of other modules (and of itself,
+ * as <name>-wasm.synthmodule).  The first four bytes are the wasm magic
+ * "\0asm"; an ELF file's are "\177ELF".  The extension cannot tell them
+ * apart, the contents can. */
+static int file_is_wasm(const char *path) {
+    unsigned char magic[4];
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (!f) return 0;
+    n = fread(magic, 1, sizeof magic, f);
+    fclose(f);
+    return n == sizeof magic && magic[0] == 0x00 && magic[1] == 'a' &&
+           magic[2] == 's' && magic[3] == 'm';
+}
+#endif
 
 static int entry_filter(const struct dirent *d) {
     size_t n = strlen(d->d_name);
@@ -190,25 +240,11 @@ const char *ts_host_dir(void) {
     return s_dir;
 }
 
-/* Read one file's identity and parameter table.  The module is loaded to do
- * it -- the table's name pointers are only valid once the relocations have
- * been applied -- and unmapped again, so a scan costs one load per file and
- * leaves nothing behind. */
-static int read_entry(ts_host_entry_t *e, const char *file) {
-    ts_elf_t *img;
-    const ts_module_t *m;
+/* Copy the parts of a module's descriptor the scan keeps.  The strings are
+ * copied because the module is unmapped (or its instance destroyed) before the
+ * next entry is read. */
+static void fill_entry(ts_host_entry_t *e, const ts_module_t *m) {
     uint8_t i;
-
-    memset(e, 0, sizeof *e);
-    path_join(e->path, sizeof e->path, ts_host_dir(), file);
-
-    img = ts_elf_open(e->path);
-    if (!img) return 0;
-    m = module_of(img);
-    if (!module_ok(m)) {
-        ts_elf_close(img);
-        return 0;
-    }
 
     copy_text(e->name, sizeof e->name, m->name);
     e->num_params = (uint8_t)m->num_params;
@@ -221,8 +257,53 @@ static int read_entry(ts_host_entry_t *e, const char *file) {
         copy_text(e->params[i].name, sizeof e->params[i].name,
                   m->params[i].name);
     }
-    ts_elf_close(img);
-    return 1;
+}
+
+/* Read one file's identity and parameter table.  The module is loaded to do
+ * it -- the table's name pointers are only valid once the relocations have
+ * been applied (or the wasm instance exists) -- and released again, so a scan
+ * costs one load per file and leaves nothing behind. */
+static int read_entry(ts_host_entry_t *e, const char *file) {
+    const ts_module_t *m;
+
+    memset(e, 0, sizeof *e);
+    path_join(e->path, sizeof e->path, ts_host_dir(), file);
+
+#if defined(TS_HOST_WASM)
+    if (file_is_wasm(e->path)) {
+        ts_wasm_unit_t *u = ts_wasm_unit_open(e->path);
+        if (!u) {
+            set_error("wasm open", ts_wasm_unit_error());
+            return 0;
+        }
+        m = ts_wasm_unit_module(u);
+        if (!module_ok(m)) {
+            set_error("not a module (wasm)", file);
+            ts_wasm_unit_close(u);
+            return 0;
+        }
+        fill_entry(e, m);
+        ts_wasm_unit_close(u);
+        return 1;
+    }
+#endif
+
+    {
+        ts_elf_t *img = ts_elf_open(e->path);
+        if (!img) {
+            set_error("elf open", file);
+            return 0;
+        }
+        m = module_of(img);
+        if (!module_ok(m)) {
+            set_error("not a module (elf)", file);
+            ts_elf_close(img);
+            return 0;
+        }
+        fill_entry(e, m);
+        ts_elf_close(img);
+        return 1;
+    }
 }
 
 int ts_host_scan(void) {
@@ -257,10 +338,52 @@ const ts_host_entry_t *ts_host_entry(int index) {
 
 /* --------------------------------------------------------------- loading -- */
 
+/* What a loaded module costs per block once it is warm, and the warming itself.
+ *
+ * The first block after a load is not the steady state: the module's code and
+ * data are cold, and on the instrument that block is the one the audio thread
+ * has no time for -- the first render of a freshly loaded module measured
+ * 534 us against a 1000 us deadline, and the instrument went quiet.  Rendering
+ * a few blocks here, where a millisecond costs nothing, leaves the audio thread
+ * the steady state only.  The time is kept for the diagnostic log, because a
+ * device that answers "how much does a block cost" needs no second round trip.
+ */
+#define TS_HOST_WARM_BLOCKS 32
+
+static uint32_t s_warm_us;
+
+static void warm_up(const ts_module_t *m, void *inst) {
+    static ts_q15_t scratch[TS_MAX_FRAMES];
+    struct timespec a, b;
+    uint32_t i;
+
+    s_warm_us = 0;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    for (i = 0; i < TS_HOST_WARM_BLOCKS; i++) {
+        memset(scratch, 0, sizeof scratch);
+        m->render(inst, scratch, 64);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    {
+        long us = (b.tv_sec - a.tv_sec) * 1000000L +
+                  (b.tv_nsec - a.tv_nsec) / 1000L;
+
+        s_warm_us = us > 0 ? (uint32_t)(us / TS_HOST_WARM_BLOCKS) : 0u;
+    }
+}
+
+uint32_t ts_host_warm_us(void) {
+    return s_warm_us;
+}
+
 static void unload(void) {
     if (s_mod && s_inst) s_mod->reset(s_inst);
     s_mod = NULL;
     s_inst = NULL;
+#if defined(TS_HOST_WASM)
+    if (s_wasm) ts_wasm_unit_close(s_wasm);
+    s_wasm = NULL;
+#endif
     if (s_img) ts_elf_close(s_img);
     s_img = NULL;
     s_selected = -1;
@@ -269,73 +392,120 @@ static void unload(void) {
 
 static int load_index(int index) {
     const ts_host_entry_t *e;
-    ts_elf_t *img;
+    ts_elf_t *img = NULL;
+#if defined(TS_HOST_WASM)
+    ts_wasm_unit_t *wasm = NULL;
+#endif
     const ts_module_t *m;
+    void *inst;
     ts_desc_t d;
     uint8_t i;
 
     if (index < 0 || index >= s_count) return 0;
     e = &s_entries[index];
 
-    img = ts_elf_open(e->path);
-    if (!img) return 0;
-    m = module_of(img);
-    if (!module_ok(m)) {
-        ts_elf_close(img);
-        return 0;
+#if defined(TS_HOST_WASM)
+    if (file_is_wasm(e->path)) {
+        wasm = ts_wasm_unit_open(e->path);
+        if (!wasm) {
+            set_error("wasm open", ts_wasm_unit_error());
+            return 0;
+        }
+        m = ts_wasm_unit_module(wasm);
+        if (!module_ok(m)) {
+            set_error("not a module (wasm)", e->path);
+            ts_wasm_unit_close(wasm);
+            return 0;
+        }
+        inst = ts_wasm_unit_instance(wasm);
+    } else
+#endif
+    {
+        img = ts_elf_open(e->path);
+        if (!img) {
+            set_error("elf open", e->path);
+            return 0;
+        }
+        m = module_of(img);
+        if (!module_ok(m)) {
+            set_error("not a module (elf)", e->path);
+            ts_elf_close(img);
+            return 0;
+        }
+        memset(s_inst_mem, 0, sizeof s_inst_mem);
+        inst = s_inst_mem;
     }
 
-    memset(s_inst_mem, 0, sizeof s_inst_mem);
     d.samplerate = s_samplerate ? s_samplerate : 48000u;
     d.max_frames = (uint16_t)TS_MAX_FRAMES;
     d.input_channels = 0;
     d.output_channels = 1;
-    if (m->init(s_inst_mem, &d) != 0) {
-        ts_elf_close(img);
+    if (m->init(inst, &d) != 0) {
+        set_error("module init refused", e->path);
+        if (img) ts_elf_close(img);
+#if defined(TS_HOST_WASM)
+        if (wasm) ts_wasm_unit_close(wasm);
+#endif
         return 0;
     }
     /* Push every declared default: an unpushed parameter reads as NaN, and a
      * module whose default is not zero would come up silent. */
     for (i = 0; i < m->num_params; i++)
-        m->set_param(s_inst_mem, i, m->params[i].init);
-    m->set_env_bypass(s_inst_mem, (uint8_t)(s_env_bypass ? 1 : 0));
+        m->set_param(inst, i, m->params[i].init);
+    m->set_env_bypass(inst, (uint8_t)(s_env_bypass ? 1 : 0));
+    warm_up(m, inst);
 
     s_img = img;
+#if defined(TS_HOST_WASM)
+    s_wasm = wasm;
+#endif
     s_mod = m;
-    s_inst = s_inst_mem;
+    s_inst = inst;
     s_selected = index;
     s_replay = 1;
     ts_host_slots_seed();
     return 1;
 }
 
+/* A selection is loaded here, on the thread that asked for it.  A load is tens
+ * of milliseconds for a portable module and the render callback has one
+ * millisecond a block for every track on the instrument, so it must not happen
+ * there.  The unit is monophonic and the daemon hands it one callback at a
+ * time, so nothing else is needed to keep the two apart. */
 int ts_host_select(int index) {
     if (index < 0 || index >= s_count) return 0;
-    if (index == s_selected && s_mod && s_inst) return 1;
+    if (index == s_selected && s_mod && s_inst) {
+        s_unit = index;
+        return 1;
+    }
     unload();
-    return load_index(index);
+    if (!load_index(index)) return 0;
+    s_unit = index;
+    return 1;
 }
 
 void ts_host_unit_set(int32_t value) {
     if (s_count <= 0) return;
     if (value < 0) value = 0;
     if (value >= s_count) value = s_count - 1;
-    if ((int)value == s_selected && s_mod && s_inst) {
+    if ((int)value == s_unit && s_mod && s_inst) {
         /* The same file, named again: this is the replay's UNIT push, and the
          * window it opens is what tells a part's zeros from a knob. */
         s_replay = 1;
         return;
     }
-    unload();
-    (void)load_index((int)value);
+    (void)ts_host_select((int)value);
 }
 
 void ts_host_deselect(void) {
     unload();
+    s_unit = -1;
 }
 
 int ts_host_selected(void) {
-    return s_selected;
+    /* The knob's answer, which is what the panel draws: between the turn and
+     * the next block the new file is selected but not yet loaded. */
+    return s_unit >= 0 ? s_unit : s_selected;
 }
 
 const ts_module_t *ts_host_module(void) {
@@ -348,6 +518,22 @@ void *ts_host_instance(void) {
 
 int ts_host_ready(void) {
     return s_mod != NULL && s_inst != NULL;
+}
+
+int ts_host_is_wasm(void) {
+#if defined(TS_HOST_WASM)
+    return s_wasm != NULL;
+#else
+    return 0;
+#endif
+}
+
+unsigned ts_host_failures(void) {
+#if defined(TS_HOST_WASM)
+    return s_wasm ? ts_wasm_unit_failures(s_wasm) : 0u;
+#else
+    return 0u;
+#endif
 }
 
 /* ------------------------------------------------------------ slot values -- */
@@ -476,10 +662,14 @@ int32_t ts_host_slot_get(int slot) {
 }
 
 void ts_host_flush(void) {
-    const ts_host_entry_t *e = selected_entry();
+    const ts_host_entry_t *e;
     uint32_t dirty;
     int i;
 
+    /* Opening a file happens in ts_host_unit_set, on the thread that asked for
+     * it.  What is left for the render thread is pushing values, which is one
+     * table write per changed knob. */
+    e = selected_entry();
     if (!e || !s_mod || !s_inst) return;
     dirty = s_dirty;
     if (dirty == 0u) return;

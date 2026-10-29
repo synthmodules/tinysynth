@@ -45,7 +45,12 @@ HOST_ARCH=$(cc -dumpmachine | sed -e 's/-.*//' \
     -e 's/^armv.*/armhf/' -e 's/^arm$/armhf/')
 cp "build/tiny/host/tiny-$HOST_ARCH.synthmodule" "$OUT/programs/"
 
-$CC -O2 -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
+# Linked statically on purpose.  qemu-arm 7.2 (Debian 12) segfaults inside the
+# libc pthread_create of a dynamically linked ARM program -- three lines of
+# pthread_create in a program that does nothing else die the same way -- so a
+# shared-linked harness never reaches the concurrency test.  Statically
+# linked, the same program runs all of it.
+$CC -O2 -static -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
     -Iinclude -Iwrap/logue -Ilogue/host -Ilogue/tshost_drumlogue \
     -o "$OUT/host_test" \
     logue/test/host_test.c \
@@ -53,9 +58,9 @@ $CC -O2 -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
     logue/tshost_drumlogue/unit.c \
     logue/host/ts_elf.c \
     logue/host/ts_host.c \
-    -lm
+    -lm -lpthread
 
-$CC -O2 -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
+$CC -O2 -static -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
     -Iinclude -Iwrap/logue -Ilogue/host -Ilogue/tshost_microkorg2 \
     -o "$OUT/host_test_mk2" \
     logue/test/host_test_mk2.c \
@@ -66,10 +71,8 @@ $CC -O2 -std=c11 -Wall -Wextra -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
     -lm
 
 echo "--- host_test (drumlogue, qemu-arm) ---"
-TINYSYNTH_DIR="$PWD/$OUT/programs" \
-    qemu-arm-static -L /usr/arm-linux-gnueabihf "$OUT/host_test"
+TINYSYNTH_DIR="$PWD/$OUT/programs" qemu-arm-static "$OUT/host_test"
 
 echo "--- host_test_mk2 (microKORG2, qemu-arm) ---"
-TINYSYNTH_DIR="$PWD/$OUT/programs" \
-    qemu-arm-static -L /usr/arm-linux-gnueabihf "$OUT/host_test_mk2"
+TINYSYNTH_DIR="$PWD/$OUT/programs" qemu-arm-static "$OUT/host_test_mk2"
 '
