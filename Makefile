@@ -93,11 +93,13 @@ INCFLAGS   := -Iinclude -I$(MODDIR)
 OUT       := $(BUILD)/$(MODULE)
 HOST_DIR  := $(OUT)/host
 ARMHF_DIR := $(OUT)/armhf
+CM7_DIR   := $(OUT)/cm7
 A64_DIR   := $(OUT)/aarch64
 WASM_DIR  := $(OUT)/wasm
 
 HOST_SYNTHMODULE  := $(HOST_DIR)/$(MODULE)-$(HOST_ARCH).synthmodule
 ARMHF_SYNTHMODULE := $(ARMHF_DIR)/$(MODULE)-armhf.synthmodule
+CM7_SYNTHMODULE   := $(CM7_DIR)/$(MODULE)-cm7.synthmodule
 A64_SYNTHMODULE   := $(A64_DIR)/$(MODULE)-aarch64.synthmodule
 WASM_MODULE       := $(WASM_DIR)/$(MODULE)-wasm.synthmodule
 
@@ -204,7 +206,7 @@ WASM_EXPORTS  := -Wl,--export=ts_wasm_info_ptr \
                  -Wl,--export=ts_wasm_param_str
 
 .PHONY: all host check strcheck adapter armhf aarch64 drumlogue mk2 dist list new clean
-.PHONY: check-module v1 v1test nts1mk2 nts1mk2test wasm wasmhost
+.PHONY: check-module v1 v1test nts1mk2 nts1mk2test wasm wasmhost trackerhost cm7
 
 all: host check strcheck adapter
 
@@ -222,6 +224,41 @@ strcheck: check-module $(HOST_DIR)/dlstr_test $(HOST_DIR)/mk2str_test
 adapter: $(HOST_DIR)/ts_adapter.o
 
 armhf: check-module $(ARMHF_SYNTHMODULE) $(ARMHF_DIR)/tshost
+
+# The Polyend Tracker+ / Mini DSP is a Cortex-M7: Thumb-2 only, hard-float
+# VFPv5.  An armhf module is ARM-state ARMv7-A and the M7 cannot execute a
+# single instruction of it, so a module for the Tracker is its own build.
+# -Bsymbolic keeps internal references bound at link time, so the loader only
+# ever sees R_ARM_RELATIVE (the same reason HV_LDFLAGS has it).
+CM7_CC     ?= $(CROSS_COMPILE)arm-none-eabi-gcc
+CM7_CXX    ?= $(CROSS_COMPILE)arm-none-eabi-g++
+CM7_FLAGS  := -mcpu=cortex-m7 -mtune=cortex-m7 -mthumb \
+              -mfloat-abi=hard -mfpu=fpv5-sp-d16
+
+cm7: check-module $(CM7_SYNTHMODULE)
+
+# The Tracker host is a loader, not a module.  The device build swaps
+# platform_posix.c for platform_tracker.cpp (FatFS, an SDRAM arena, the CMSIS
+# cache operations); this target runs the very same loader under qemu-arm,
+# because the build machine cannot jump into ARM code itself.
+TRACKER_HOST_DIR  := $(BUILD)/trackerhost
+TRACKER_HOST_BIN  := $(TRACKER_HOST_DIR)/tracker_host_test
+TRACKER_HOST_SRC  := test/tracker_host_test.c wrap/tracker/ts_tracker_host.c \
+                     wrap/tracker/ts_tracker_elf.c wrap/tracker/platform_posix.c
+TRACKER_HOST_HDRS := $(wildcard include/*.h) $(wildcard wrap/tracker/*.h)
+QEMU_ARM ?= qemu-arm-static
+
+$(TRACKER_HOST_DIR):
+	@mkdir -p $@
+
+# Static: qemu-arm would otherwise have to find the ARM glibc's loader and
+# libraries on paths the host does not have.
+$(TRACKER_HOST_BIN): $(TRACKER_HOST_SRC) $(TRACKER_HOST_HDRS) | $(TRACKER_HOST_DIR)
+	$(ARMHF_CC) $(CFLAGS) -static $(INCFLAGS) -Iwrap/tracker \
+	    -o $@ $(TRACKER_HOST_SRC)
+
+trackerhost: check-module $(ARMHF_SYNTHMODULE) $(TRACKER_HOST_BIN)
+	$(QEMU_ARM) $(TRACKER_HOST_BIN) $(ARMHF_DIR)
 
 aarch64: check-module $(A64_SYNTHMODULE)
 
@@ -296,7 +333,7 @@ clean:
 $(MODDIR)/config.h:
 	@echo "no module '$(MODULE)' in modules/" >&2; exit 1
 
-$(HOST_DIR) $(ARMHF_DIR) $(A64_DIR) $(WASM_DIR):
+$(HOST_DIR) $(ARMHF_DIR) $(CM7_DIR) $(A64_DIR) $(WASM_DIR):
 	@mkdir -p $@
 
 $(HOST_DIR)/hv $(ARMHF_DIR)/hv $(A64_DIR)/hv $(WASM_DIR)/hv:
@@ -425,6 +462,18 @@ endif
 
 $(ARMHF_DIR)/tshost: host/tshost.c include/tinysynth.h | $(ARMHF_DIR)
 	$(ARMHF_CC) $(CFLAGS) $(ARMHF_FLAGS) $(INCFLAGS) -o $@ $< -ldl -lm
+
+ifeq ($(HVCC),0)
+$(CM7_SYNTHMODULE): $(MODSRC) $(HDRS) | $(CM7_DIR)
+	$(CM7_CC) $(MODFLAGS) $(CM7_FLAGS) $(INCFLAGS) -Wl,-Bsymbolic \
+	    $(MODLDFLAGS) -o $@ $(MODSRC) -lgcc
+else
+# hvcc's generated core is C++ and needs the matching Cortex-M7 C++ driver;
+# until that path is wired the module stays a compiled-in engine.
+$(CM7_SYNTHMODULE): check-module
+	@echo "module '$(MODULE)' is an hvcc module: no cm7 build yet" >&2
+	@exit 1
+endif
 
 ifeq ($(HVCC),0)
 $(ARMHF_DIR)/$(MODULE).drmlgunit: wrap/drumlogue/unit.c $(MODSRC) $(HDRS) \

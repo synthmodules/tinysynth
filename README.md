@@ -75,9 +75,16 @@ test/v1_test.c             the v1 wrapper against a module, natively
 test/nts1mk2_test.c        the NTS-1 mkII wrapper against a module, natively
 tools/v1-manifest.c        manifest.json from a module's config.h
 logue/host/                ELF loader and slot engine for the file host
+logue/host/ts_wasm_module.c  WAMR adapter: portable modules in the same slot engine
+logue/build-wamr-arm.sh    cross-builds WAMR's fast interpreter for armhf
 logue/tshost_drumlogue/    drumlogue unit that loads a module from userfs
 logue/tshost_microkorg2/   microKORG2 unit that loads a module from userfs
 logue/test/                drives both hosts against real modules (qemu-arm)
+web/                       browser host for portable modules
+wrap/tracker/              ELF host and synth engine for the Polyend Tracker
+test/tracker_host_test.c    the Tracker host against a module, under qemu-arm
+tools/tracker-loader.sh    installs the loader into a tracker-ce checkout
+tools/tracker-engine.sh    one compiled-in Tracker engine per module
 tools/ts-new.sh            scaffold script
 ```
 
@@ -160,7 +167,8 @@ make check MODULE=tiny            # run the checks
 make strcheck MODULE=tiny         # drumlogue + microKORG2 readout strings
 make armhf MODULE=tiny            # build/tiny/armhf/tiny-armhf.synthmodule
 make aarch64 MODULE=tiny          # build/tiny/aarch64/tiny-aarch64.synthmodule
-make wasm MODULE=tiny             # build/tiny/wasm/tiny-wasm.wasm (portable)
+make cm7 MODULE=tiny              # build/tiny/cm7/tiny-cm7.synthmodule (Tracker)
+make wasm MODULE=tiny             # build/tiny/wasm/tiny-wasm.synthmodule
 make drumlogue MODULE=tiny        # build/tiny/armhf/tiny.drmlgunit
 make mk2 MODULE=tiny              # build/tiny/armhf/tiny.mk2unit
 make v1 MODULE=tiny               # bin/tiny.{ntkdigunit,prlgunit,mnlgxdunit}
@@ -262,7 +270,7 @@ without a cross compiler, an ELF loader or a platform ABI.
 
 ```sh
 make wasm MODULE=tiny
-# build/tiny/wasm/tiny-wasm.wasm
+# build/tiny/wasm/tiny-wasm.synthmodule
 ```
 
 The Makefile uses `/opt/emsdk/upstream/bin/clang` when the Emscripten SDK is
@@ -309,16 +317,73 @@ command line as `tshost`:
 make wasmhost MODULE=tiny \
     WAMR_DIR=/path/to/wasm-micro-runtime \
     WAMR_LIB=/path/to/libvmlib.a
-./build/tiny/host/tshost_wasm build/tiny/wasm/tiny-wasm.wasm --list
-./build/tiny/host/tshost_wasm build/tiny/wasm/tiny-wasm.wasm \
+./build/tiny/host/tshost_wasm build/tiny/wasm/tiny-wasm.synthmodule --list
+./build/tiny/host/tshost_wasm build/tiny/wasm/tiny-wasm.synthmodule \
     --param 1=120 --seconds 2 --out out.wav
 ```
 
 Verified against the native modules: `tiny` and `drums` render byte-identical
 WAVs; the hvcc examples (`pdwave`, `pdnote`) differ by at most 1 LSB on a few
 samples, with the same peak and RMS (the wasm build drops the native link's
-LTO and has its own float code generation).  The WAMR host is a test/reference
-host, not part of the device units.
+LTO and has its own float code generation).
+
+### On the instrument
+
+The drumlogue host unit loads the same files.  Build it with WAMR:
+
+```sh
+WASM=1 WAMR_DIR=/path/to/wasm-micro-runtime bash logue/build-drumlogue.sh
+```
+
+That first cross-builds WAMR's fast interpreter for armhf inside the SDK
+container (`logue/build-wamr-arm.sh`, no cmake), then links it into
+`bin/tshost.drmlgunit`.  The unit scans Programs for `.synthmodule` files as before, and a portable one wears
+the same extension -- it is wasm inside a file named `<name>-wasm.synthmodule`,
+told from a native build of the same module by the first bytes of the file.
+Both list under the name each module gives itself, and each portable module
+runs in one WAMR instance behind the same `ts_module_t` the slot engine
+already drives.  The interpreter is built with
+the fast interpreter, no WASI and software bounds checks -- the last because a
+unit is a plugin in the audio daemon and must not install WAMR's SIGSEGV
+handler -- and adds roughly 150 KB of text to the unit.
+
+Only the daemon's audio thread enters a module instance.  `unit_render` runs
+on that thread, so the unit's other callbacks -- notes, gates, bend, tempo --
+record an event in a small queue and `unit_render` plays it before the next
+block; the selection and the knobs were already deferred the same way.  A
+native module happens to survive two threads at once because its callbacks
+only touch its own state, but WAMR's interpreter executes shared per-instance
+state, and a note arriving mid-render corrupted it.  The one callback that
+must answer inline, `unit_get_param_str_value` for the panel's readout, is
+serialized with the adapter's lock instead.
+
+There is no AOT or JIT here.  WAMR's JIT has no ARMv7 back end and its AOT
+files are produced offline by `wamrc` as ARM machine code -- a native build
+wearing a wasm source.  A portable module on the drumlogue runs in the fast
+interpreter, so the interpreter is compiled `-O2` (about 45% faster than the
+`-Os` build it replaces) to fit the audio thread's 1 ms deadline.
+
+`bash logue/test/run-wasm.sh` builds the same interpreter and drives the
+adapter under qemu-arm against the four examples.
+
+### In the browser
+
+`web/` is a small host for the same files using the browser's own WebAssembly
+(no WAMR): it reads the descriptor, shows the module's parameters as knobs,
+and renders it with the Web Audio API, with an on-screen keyboard and Web MIDI.
+Serve the repository root and open the page:
+
+```sh
+python3 -m http.server
+# http://localhost:8000/web/
+```
+
+Load a build (`build/tiny/wasm/tiny-wasm.synthmodule`) with the file picker,
+drop it on the page, or link straight to one with
+`?src=../build/tiny/wasm/tiny-wasm.synthmodule`.  A native `.synthmodule` is
+refused with a message saying so, rather than a WebAssembly parse error.  The page uses regine-wasm's Rehost
+styling.  It needs no build step; the only files are `web/index.html`,
+`web/style.css`, `web/app.js`, `web/ts-wasm-loader.js` and two components.
 
 ## The loadable ABI
 
@@ -582,6 +647,13 @@ drumlogue's userfs export is flat — a module written to a subdirectory of
 Programs is written and simply invisible — so every module sits beside every
 other file there.
 
+A drumlogue unit built with `WASM=1` (see
+[On the instrument](#on-the-instrument)) scans Programs for portable modules as
+well and lists them in the same UNIT list; `tiny-wasm.synthmodule` and
+`tiny-armhf.synthmodule` then appear as two entries under the same name.  The native file remains the fast path.  The microKORG2 host renders per
+voice lane through `render_voice`, which the portable adapter does not provide,
+so it keeps loading native files only.
+
 The loader (`logue/host/ts_elf.c`) maps the module itself instead of calling
 `dlopen`, whose presence on the device is not proven.  A module needs no
 symbols and no library references, so the loader only has to copy its
@@ -592,9 +664,12 @@ an hvcc module links with `-Wl,-Bsymbolic` and defines `raise()`.
 
 ```sh
 bash logue/build-drumlogue.sh      # bin/tshost.drmlgunit (SDK Docker image)
+WASM=1 WAMR_DIR=/path/to/wasm-micro-runtime \
+    bash logue/build-drumlogue.sh  # the same unit, also loading portable modules
 bash logue/build-microkorg2.sh     # bin/tshost.mk2unit
 bash logue/build-armhf-module.sh pdwave   # build/pdwave/armhf/pdwave-armhf.synthmodule
 bash logue/test/run.sh             # both, under qemu-arm, against real modules
+bash logue/test/run-wasm.sh        # the wasm path, under qemu-arm
 ```
 
 The build scripts run the logue SDK's own Makefile with the standard
@@ -608,6 +683,64 @@ the same directory and asserts that the scan finds only the two ARM modules,
 so the wrong file is skipped rather than loaded.  It cannot prove the
 instrument's loader accepts the unit, and qemu cannot see a stale instruction
 cache — the board is the verdict.
+
+## Polyend Tracker+ and Tracker Mini
+
+The Tracker runs an i.MX RT1064: one Cortex-M7 with Thumb-2 only, hard float,
+and no ARM state at all.  The community `tracker-ce` firmware tree has the
+PolySynth SDK, so a custom engine can live in the firmware — but nothing in it
+reads a file, so the loader has to be part of the firmware too.
+
+`make cm7 MODULE=tiny` builds the same module for that CPU:
+`build/tiny/cm7/tiny-cm7.synthmodule`, compiled with
+`-mcpu=cortex-m7 -mfpu=fpv5-sp-d16 -mfloat-abi=hard -fPIC -shared -nostdlib`.
+It relocates with `R_ARM_RELATIVE` only, like every other target, so the same
+ELF loader applies; an armhf or aarch64 build cannot run here.
+
+The files go in `/synthmodules` at the top of the SD card.  The folder is
+ordinary FatFS, so hot-plug and the firmware's file pools are untouched:
+
+```
+/synthmodules/tiny-cm7.synthmodule
+/synthmodules/drums-cm7.synthmodule
+```
+
+`tools/tracker-loader.sh --install ~/Projects/polyend/tracker-ce` makes the
+firmware change.  The script copies the host (`ts_tracker_host.c`,
+`ts_tracker_elf.c`, `ts_tracker_loader_engine.h`) and the device platform
+(`platform_tracker.cpp`) into `core/synth/engines/ts_loader/`, adds one C
+source line to `core/makefile`, and makes the five SDK edits: an
+`InstrumentTypeId::kTsLoader`, a registry entry, an entry in `kSynthTypes`,
+and the name and icon arrays in `SynthEditor.cpp` and `SynthPatchEditor.cpp`.
+Every edit is guarded, so running it twice is harmless; `--check` compiles the
+engine against the checkout's headers without touching it.  Then build the
+firmware the usual way (`make plus`, `make mini`).
+
+The engine appears in the instrument list as **TS**.  Its first parameter is
+the module, spelled with the module's own name; selecting one rebuilds the
+parameter list, the voice count and the six macro knobs from the file, exactly
+as the drumlogue host unit does.  The module's own parameters follow the
+selector, so all nine survive.  A voice keeps its module while the selector
+moves; a patch stores the index and the values, not the file.
+
+The platform side is `wrap/tracker/platform_tracker.cpp`.  Directories and
+files go through the firmware's `Platform::getFileSystem()`, so FatFS and the
+SD bookkeeping stay where the firmware put them.  Images are mapped into a
+1 MiB `__NOINIT(EXTERNAL_RAM)` arena — the linker already marks external SDRAM
+read-write-execute and there is no MPU — and `SCB_DCCMVAC`/`SCB_ICIMVAU` flush
+the written code out of the data cache before the first call.  The scan runs
+once, lazily, on the main thread when the first voice or editor is built; the
+render path only ever calls the module.
+
+`make trackerhost MODULE=tiny` builds the same host and loader against the
+POSIX platform and drives `build/tiny/armhf` under qemu-arm, which proves the
+scan, the relocation, the `ts_module` lookup and the audio; the test is
+`test/tracker_host_test.c`.  Point the same binary at a `cm7` directory to
+exercise the Thumb-2 build.  What qemu cannot prove is the SDRAM arena on the
+real board, so flash it and play a note.
+
+The original Tracker (MK66, Cortex-M4F) has no synthetic instrument in the
+firmware, so this is Tracker+ and Tracker Mini only.
 
 ## License
 
