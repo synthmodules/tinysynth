@@ -30,12 +30,14 @@ tracker=${TRACKER_CE:-$HOME/Projects/polyend/tracker-ce}
 
 usage() {
     cat >&2 <<EOF
-usage: $0 [--check] [--install TRACKER_CE_DIR]
+usage: $0 [--check] [--install TRACKER_CE_DIR] [--patch FILE]
 
   --check            host-syntax-check the loader engine against the SDK
   --install DIR      copy the loader into DIR/core/synth/engines/ts_loader
                      and patch config.h, registry.cpp, Synth.h, the two
                      editors and core/makefile
+  --patch FILE       install as above, then write the whole change as a
+                     git-appliable patch (needs DIR to be a git checkout)
 
 TRACKER_CE defaults to $tracker
 EOF
@@ -43,11 +45,14 @@ EOF
 
 check=0
 install=
+patchout=
+do_install=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --check)   check=1 ;;
-        --install) shift; install=${1:-} ;;
+        --install) shift; install=${1:-}; do_install=1 ;;
+        --patch)   shift; patchout=${1:-}; do_install=1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown argument: $1" >&2; usage; exit 1 ;;
     esac
@@ -146,7 +151,7 @@ echo "  ts_tracker_elf.c        ELF32 ARM loader (R_ARM_RELATIVE)"
 echo "  ts_tracker_loader_engine.h  the Tracker engine"
 echo "  platform_tracker.cpp    FatFS + SDRAM arena + CMSIS cache"
 
-if [ -z "$install" ]; then
+if [ "$do_install" = 0 ]; then
     echo
     echo "to build a firmware by hand, copy the whole directory to"
     echo "  $tracker/core/synth/engines/ts_loader/"
@@ -221,3 +226,30 @@ echo "build a module for the Tracker first: make cm7 MODULE=<name>"
 echo "copy it to the SD card as /synthmodules/<name>-cm7.synthmodule"
 echo "build the firmware with: cd $tracker && make plus    # or: make mini"
 echo "note: original Tracker (MK66) has no FEATURE_SYNTH; this is Tracker+ / Mini only."
+
+# ------------------------------------------------------------------ patch --
+
+if [ -n "$patchout" ]; then
+    if ! git -C "$tracker" rev-parse --git-dir >/dev/null 2>&1; then
+        echo "--patch needs a git checkout: $tracker" >&2
+        exit 1
+    fi
+
+    # Diff every change from HEAD -- staged, unstaged and (below) new files --
+    # without disturbing whatever the checkout already has staged.
+    untracked=$(git -C "$tracker" ls-files --others --exclude-standard \
+        -- core/synth/engines/ts_loader)
+    if [ -n "$untracked" ]; then
+        # shellcheck disable=SC2086 # one path per line, splitting is wanted
+        git -C "$tracker" add -N -- $untracked
+    fi
+    git -C "$tracker" diff --no-color HEAD > "$patchout"
+    if [ -n "$untracked" ]; then
+        # shellcheck disable=SC2086
+        git -C "$tracker" reset -q -- $untracked
+    fi
+
+    echo
+    echo "wrote $patchout"
+    echo "  apply to a clean checkout with: git -C $tracker apply $patchout"
+fi
